@@ -610,7 +610,7 @@ struct ContentView: View {
                     Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44).background(roomie.listening ? Color.red : Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
                 Button { let text = draft; draft = ""; roomie.send(text) } label: {
-                    Image(systemName: "arrow.up").font(.bold).frame(width: 44, height: 44).background(blue).clipShape(RoundedRectangle(cornerRadius: 14))
+                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(blue).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
             }.padding(.horizontal, 14).padding(.bottom, 10)
         }
