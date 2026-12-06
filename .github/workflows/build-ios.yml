@@ -1,0 +1,42 @@
+name: Build Hey Roomie IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build application
+        run: |
+          xcodebuild \
+            -project HeyRoomie.xcodeproj \
+            -scheme HeyRoomie \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app build/Payload/
+          cd build
+          zip -qry HeyRoomie-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HeyRoomie-unsigned-IPA
+          path: build/HeyRoomie-unsigned.ipa
