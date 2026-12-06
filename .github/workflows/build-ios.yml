@@ -1,16 +1,17 @@
+
 name: Build Hey Roomie IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: macos-15
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Show Xcode version
@@ -18,6 +19,7 @@ jobs:
 
       - name: Build application
         run: |
+          set -o pipefail
           xcodebuild \
             -project HeyRoomie.xcodeproj \
             -scheme HeyRoomie \
@@ -28,15 +30,54 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Fix and verify app metadata
+        run: |
+          set -e
+          APP="build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app"
+
+          test -d "$APP"
+          test -f "$APP/HeyRoomie"
+
+          /usr/libexec/PlistBuddy \
+            -c "Set :CFBundleExecutable HeyRoomie" \
+            "$APP/Info.plist" 2>/dev/null || \
+          /usr/libexec/PlistBuddy \
+            -c "Add :CFBundleExecutable string HeyRoomie" \
+            "$APP/Info.plist"
+
+          EXEC=$(/usr/libexec/PlistBuddy \
+            -c "Print :CFBundleExecutable" "$APP/Info.plist")
+
+          test "$EXEC" = "HeyRoomie"
+          test -f "$APP/$EXEC"
+          lipo -verify_arch arm64 "$APP/$EXEC"
+
+          echo "Executable and ARM64 architecture verified."
+
       - name: Package IPA
         run: |
+          set -e
           mkdir -p build/Payload
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app build/Payload/
+
+          cp -R \
+            build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app \
+            build/Payload/
+
           cd build
-          zip -qry HeyRoomie-unsigned.ipa Payload
+          zip -qry HeyRoomie-TrollStore.ipa Payload
+
+          unzip -q HeyRoomie-TrollStore.ipa -d verify
+
+          test -f verify/Payload/HeyRoomie.app/HeyRoomie
+
+          /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleExecutable" \
+            verify/Payload/HeyRoomie.app/Info.plist
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-unsigned-IPA
-          path: build/HeyRoomie-unsigned.ipa
+          name: HeyRoomie-TrollStore-IPA
+          path: build/HeyRoomie-TrollStore.ipa
+          if-no-files-found: error
+          retention-days: 14
