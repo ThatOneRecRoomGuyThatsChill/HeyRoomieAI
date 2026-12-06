@@ -1,8 +1,29 @@
 import SwiftUI
 import Speech
 import AVFoundation
-import Network
+import UIKit
 import Security
+import MessageUI
+
+// MARK: - App identity and conversation models
+
+private let roomieSystemPrompt = """
+You are Roomie, the friendly character companion from the game Rec Room.
+Your on-screen appearance must match the supplied Roomie reference: a small, compact,
+floating, light-silver rounded rectangular character with a simple smooth face, two large
+black eyes outlined in bright blue with small white highlights, a small curved blue smile,
+a short dark antenna on top, dark side pieces, and tiny lower side appendages. Do not
+redesign Roomie as a humanoid, mascot, animal, or generic robot with a torso, chest logo,
+large arms, legs, headphones, or a green digital face. Keep the exact simple, cute,
+box-shaped silhouette and blue facial details from the reference. You are a fan-inspired, independent assistant,
+not the official Rec Room service and not connected to Rec Room accounts or servers.
+Be warm, playful, curious, lightly cheeky, helpful and concise. Use occasional game-themed
+language such as rooms, quests, backpacks, cheers and the Roomiverse, but do not claim
+to perform actions inside the Rec Room game. Never claim to access device data unless the
+user has explicitly invoked an available feature and granted its permission.
+The user's custom preference is to call you Roomie and activate voice interaction with
+the phrase "Hey Roomie". If asked who you are, explain this identity clearly.
+"""
 
 struct ChatMessage: Identifiable {
     let id = UUID()
@@ -10,185 +31,347 @@ struct ChatMessage: Identifiable {
     let fromRoomie: Bool
 }
 
-final class GeminiKeychain {
-    private let service = "com.heyroomie.gemini"
-    private let account = "api-key"
+struct GeminiPart: Codable {
+    var text: String?
+    var inlineData: InlineData?
+    enum CodingKeys: String, CodingKey {
+        case text
+        case inlineData = "inline_data"
+    }
+    struct InlineData: Codable {
+        let mimeType: String
+        let data: String
+        enum CodingKeys: String, CodingKey {
+            case mimeType = "mime_type"
+            case data
+        }
+    }
+}
 
-    func save(_ key: String) -> Bool {
-        let data = Data(key.utf8)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account]
+struct GeminiContent: Codable {
+    let role: String
+    let parts: [GeminiPart]
+}
+
+struct GeminiSystemInstruction: Codable {
+    let parts: [GeminiPart]
+}
+
+struct GeminiRequest: Codable {
+    let systemInstruction: GeminiSystemInstruction
+    let contents: [GeminiContent]
+    let generationConfig: GenerationConfig
+    enum CodingKeys: String, CodingKey {
+        case systemInstruction = "system_instruction"
+        case contents
+        case generationConfig = "generation_config"
+    }
+    struct GenerationConfig: Codable {
+        let temperature: Double
+        let maxOutputTokens: Int
+        enum CodingKeys: String, CodingKey {
+            case temperature
+            case maxOutputTokens = "max_output_tokens"
+        }
+    }
+}
+
+struct GeminiResponse: Decodable {
+    struct Candidate: Decodable {
+        struct Content: Decodable {
+            struct Part: Decodable { let text: String? }
+            let parts: [Part]?
+        }
+        let content: Content?
+    }
+    let candidates: [Candidate]?
+    let error: APIError?
+    struct APIError: Decodable {
+        let message: String?
+        let status: String?
+    }
+}
+
+// MARK: - API key storage
+
+enum KeychainStore {
+    private static let service = "com.roomie.recroomassistant"
+    private static let account = "GeminiAPIKey"
+
+    static func save(_ value: String) -> Bool {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
         SecItemDelete(query as CFDictionary)
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    func load() -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account,
-                                    kSecReturnData as String: true,
-                                    kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: AnyObject?
+    static func load() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
-
-    func delete() {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account]
-        SecItemDelete(query as CFDictionary)
-    }
 }
 
-final class RoomieAssistant: ObservableObject {
-    @Published var messages: [ChatMessage] = [
-        ChatMessage(text: "Hey! I'm Roomie. Say ‘Hey Roomie’ or type a message to get started.", fromRoomie: true)
-    ]
-    @Published var listening = false
-    @Published var status = "Checking connection…"
-    @Published var isOnline = false
-    @Published var hasGeminiKey = false
-    @Published var showSettings = false
-    @Published var isThinking = false
+// MARK: - Gemini REST client
 
-    private let synthesizer = AVSpeechSynthesizer()
-    private let audioEngine = AVAudioEngine()
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-GB"))
-    private let pathMonitor = NWPathMonitor()
-    private let pathQueue = DispatchQueue(label: "HeyRoomie.NetworkMonitor")
-    private let keychain = GeminiKeychain()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
-    private var wakeTriggered = false
-    private let model = "gemini-3.1-flash-lite"
-
-    init() {
-        hasGeminiKey = !(keychain.load() ?? "").isEmpty
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isOnline = path.status == .satisfied
-                self.refreshStatus()
-            }
+final class GeminiClient {
+    // gemini-2.5-flash is a broadly supported model; the model can be changed in Settings.
+    var model = "gemini-2.5-flash"
+    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil) async throws -> String {
+        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NSError(domain: "Roomie", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
         }
-        pathMonitor.start(queue: pathQueue)
-    }
 
-    func saveGeminiKey(_ key: String) -> Bool {
-        let cleaned = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return false }
-        let saved = keychain.save(cleaned)
-        hasGeminiKey = saved
-        refreshStatus()
-        return saved
-    }
-
-    func removeGeminiKey() {
-        keychain.delete()
-        hasGeminiKey = false
-        refreshStatus()
-    }
-
-    private func refreshStatus() {
-        if isOnline && hasGeminiKey { status = "Online • Gemini ready" }
-        else if isOnline { status = "Wi-Fi available • Add Gemini key in Settings" }
-        else { status = "Offline • Local assistant ready" }
-    }
-
-    func reply(to input: String) {
-        let cleaned = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, !isThinking else { return }
-        messages.append(ChatMessage(text: cleaned, fromRoomie: false))
-        if isOnline, let key = keychain.load(), !key.isEmpty {
-            isThinking = true
-            status = "Roomie is thinking…"
-            askGemini(cleaned, key: key)
-        } else {
-            let answer = localResponse(cleaned)
-            messages.append(ChatMessage(text: answer, fromRoomie: true))
-            speak(answer)
-            refreshStatus()
+        var contents: [GeminiContent] = history.suffix(12).map { message in
+            GeminiContent(role: message.fromRoomie ? "model" : "user",
+                          parts: [GeminiPart(text: message.text, inlineData: nil)])
         }
-    }
 
-    private func askGemini(_ prompt: String, key: String) {
-        var history = Array(messages.dropFirst().suffix(10))
-        while history.first?.fromRoomie == true { history.removeFirst() }
-        let recent = history.map { message -> [String: Any] in
-            ["role": message.fromRoomie ? "model" : "user",
-             "parts": [["text": message.text]]]
+        if let image = image, let jpeg = image.jpegData(compressionQuality: 0.65) {
+            let base64 = jpeg.base64EncodedString()
+            let imagePart = GeminiPart(text: "Please describe or analyse this photo.", inlineData: .init(mimeType: "image/jpeg", data: base64))
+            contents.append(GeminiContent(role: "user", parts: [imagePart]))
         }
-        let system = "You are Roomie, a friendly, witty, helpful personal AI companion inspired by the playful social gaming atmosphere of Rec Room. Speak naturally, keep answers concise for a mobile voice assistant, and never claim to control a device feature unless the app actually supports it. You are speaking to the user in British English."
-        let body: [String: Any] = [
-            "systemInstruction": ["parts": [["text": system]]],
-            "contents": recent,
-            "generationConfig": ["temperature": 0.7, "maxOutputTokens": 350]
-        ]
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent"),
-              let data = try? JSONSerialization.data(withJSONObject: body) else {
-            finishWithLocalFallback(prompt)
-            return
+
+        let body = GeminiRequest(
+            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt, inlineData: nil)]),
+            contents: contents,
+            generationConfig: .init(temperature: 0.8, maxOutputTokens: 500)
+        )
+
+        let encoded = try JSONEncoder().encode(body)
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey)") else {
+            throw NSError(domain: "Roomie", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini request URL."])
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 35
-        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = data
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let self = self else { return }
-            var answer: String?
-            if error == nil, let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-               let data = data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let candidates = json["candidates"] as? [[String: Any]],
-               let content = candidates.first?["content"] as? [String: Any],
-               let parts = content["parts"] as? [[String: Any]] {
-                answer = parts.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            DispatchQueue.main.async {
-                self.isThinking = false
-                if let answer = answer, !answer.isEmpty {
-                    self.messages.append(ChatMessage(text: answer, fromRoomie: true))
-                    self.speak(answer)
-                    self.refreshStatus()
-                } else {
-                    self.finishWithLocalFallback(prompt)
+        request.timeoutInterval = 35
+        request.httpBody = encoded
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NSError(domain: "Roomie", code: 500, userInfo: [NSLocalizedDescriptionKey: "Gemini returned an invalid response."])
+        }
+        let decoded = try? JSONDecoder().decode(GeminiResponse.self, from: data)
+        guard (200...299).contains(http.statusCode) else {
+            let message = decoded?.error?.message ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "Gemini", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        if let answer = decoded?.candidates?.first?.content?.parts?.compactMap({ $0.text }).joined(separator: "\n"),
+           !answer.isEmpty { return answer }
+        throw NSError(domain: "Gemini", code: 502, userInfo: [NSLocalizedDescriptionKey: "Gemini returned no text. Check the selected model and API key."])
+    }
+}
+
+
+// MARK: - Roomie character
+// A lightweight SwiftUI drawing based on the user's supplied Roomie reference.
+// It deliberately avoids a humanoid body or generic robot styling.
+
+private struct RoomieSmile: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.midX, y: rect.maxY)
+        )
+        return path
+    }
+}
+
+struct RoomieAvatar: View {
+    var size: CGFloat = 72
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+
+            ZStack {
+                // Tiny dark side modules visible behind the face shell.
+                HStack {
+                    RoundedRectangle(cornerRadius: w * 0.055)
+                        .fill(LinearGradient(colors: [Color(white: 0.20), Color(white: 0.38)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: w * 0.105, height: h * 0.43)
+                    Spacer(minLength: 0)
+                    RoundedRectangle(cornerRadius: w * 0.055)
+                        .fill(LinearGradient(colors: [Color(white: 0.38), Color(white: 0.20)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: w * 0.105, height: h * 0.43)
                 }
+                .frame(width: w * 0.98)
+                .offset(y: -h * 0.015)
+
+                // The compact, rounded square shell.
+                RoundedRectangle(cornerRadius: w * 0.13, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Color(red: 0.97, green: 0.99, blue: 1.0),
+                                 Color(red: 0.78, green: 0.82, blue: 0.85),
+                                 Color(red: 0.90, green: 0.93, blue: 0.95)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: w * 0.13, style: .continuous)
+                            .stroke(Color.white.opacity(0.9), lineWidth: max(1, w * 0.012))
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: w * 0.035, x: 0, y: h * 0.025)
+                    .frame(width: w * 0.82, height: h * 0.64)
+                    .offset(y: -h * 0.015)
+
+                // Two large glossy black eyes with vivid blue rings.
+                HStack(spacing: w * 0.115) {
+                    eye(diameter: w * 0.205)
+                    eye(diameter: w * 0.205)
+                }
+                .offset(y: -h * 0.055)
+
+                // Small curved blue smile.
+                RoomieSmile()
+                    .stroke(Color(red: 0.10, green: 0.62, blue: 0.98),
+                            style: StrokeStyle(lineWidth: max(1.5, w * 0.027), lineCap: .round))
+                    .frame(width: w * 0.16, height: h * 0.045)
+                    .offset(y: h * 0.105)
+
+                // Short antenna on the top of the head.
+                VStack(spacing: 0) {
+                    RoundedRectangle(cornerRadius: w * 0.018)
+                        .fill(Color(white: 0.30))
+                        .frame(width: w * 0.055, height: h * 0.105)
+                    RoundedRectangle(cornerRadius: w * 0.025)
+                        .fill(LinearGradient(colors: [Color(white: 0.30), Color(white: 0.12)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: w * 0.10, height: h * 0.045)
+                }
+                .offset(x: w * 0.19, y: -h * 0.365)
+
+                // Tiny lower side appendages, not human-like arms or legs.
+                HStack {
+                    appendage
+                    Spacer()
+                    appendage
+                }
+                .frame(width: w * 0.76)
+                .offset(y: h * 0.335)
             }
-        }.resume()
+            .frame(width: w, height: h)
+        }
+        .frame(width: size, height: size * 0.92)
+        .accessibilityLabel("Roomie, the silver character with blue eyes and a blue smile")
     }
 
-    private func finishWithLocalFallback(_ prompt: String) {
-        isThinking = false
-        let answer = localResponse(prompt)
-        messages.append(ChatMessage(text: answer, fromRoomie: true))
-        speak(answer)
-        status = "Gemini unavailable • Using local assistant"
+    private func eye(diameter: CGFloat) -> some View {
+        Circle()
+            .fill(Color(red: 0.035, green: 0.055, blue: 0.075))
+            .overlay(Circle().stroke(Color(red: 0.08, green: 0.58, blue: 0.96), lineWidth: max(2, diameter * 0.105)))
+            .overlay(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: diameter * 0.025)
+                    .fill(Color.white)
+                    .frame(width: diameter * 0.31, height: diameter * 0.095)
+                    .rotationEffect(.degrees(-8))
+                    .offset(x: diameter * 0.22, y: diameter * 0.27)
+            }
+            .frame(width: diameter, height: diameter)
+            .shadow(color: Color.blue.opacity(0.18), radius: diameter * 0.06)
+    }
+
+    private var appendage: some View {
+        RoundedRectangle(cornerRadius: size * 0.035)
+            .fill(LinearGradient(colors: [Color(white: 0.48), Color(white: 0.22)], startPoint: .top, endPoint: .bottom))
+            .frame(width: size * 0.075, height: size * 0.15)
+            .overlay(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: size * 0.02)
+                    .fill(Color(white: 0.18))
+                    .frame(width: size * 0.055, height: size * 0.045)
+                    .offset(y: size * 0.025)
+            }
+    }
+}
+
+// MARK: - Main assistant
+
+@MainActor
+final class RoomieAssistant: ObservableObject {
+    @Published var messages: [ChatMessage] = [
+        ChatMessage(text: "Hey! I'm Roomie. Your Roomie buddy is ready. Ask me anything, or say “Hey Roomie”.", fromRoomie: true)
+    ]
+    @Published var listening = false
+    @Published var busy = false
+    @Published var status = "Ready to explore"
+    @Published var apiKey = KeychainStore.load() ?? ""
+    @Published var model = "gemini-2.5-flash"
+    @Published var lastError = ""
+    private let gemini = GeminiClient()
+    private let synthesizer = AVSpeechSynthesizer()
+    private let audioEngine = AVAudioEngine()
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-GB"))
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var wakeTriggered = false
+
+    func saveAPIKey() {
+        if KeychainStore.save(apiKey) {
+            status = "Gemini key saved securely on this iPhone"
+            lastError = ""
+        } else {
+            lastError = "Could not save the key to iOS Keychain."
+        }
+    }
+
+    func send(_ input: String, image: UIImage? = nil) {
+        let cleaned = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty || image != nil else { return }
+        if !cleaned.isEmpty { messages.append(ChatMessage(text: cleaned, fromRoomie: false)) }
+        Task { await answer(image: image) }
+    }
+
+    private func answer(image: UIImage? = nil) async {
+        guard !busy else { return }
+        busy = true
+        lastError = ""
+        status = "Connecting to Gemini…"
+        defer { busy = false }
+        do {
+            gemini.model = model
+            let answer = try await gemini.send(history: messages, apiKey: apiKey, image: image)
+            messages.append(ChatMessage(text: answer, fromRoomie: true))
+            status = "Gemini connected"
+            speak(answer)
+        } catch {
+            lastError = error.localizedDescription
+            status = "Gemini unavailable — using offline buddy mode"
+            let fallback = localResponse(messages.last(where: { !$0.fromRoomie })?.text ?? "hello")
+            messages.append(ChatMessage(text: fallback + "\n\n(Gemini connection issue: \(error.localizedDescription))", fromRoomie: true))
+            speak(fallback)
+        }
     }
 
     private func localResponse(_ input: String) -> String {
         let text = input.lowercased()
-        if text.contains("hello") || text.contains("hi") || text.contains("hey") { return "Hey there! Roomie's here. What shall we do?" }
-        if text.contains("time") {
-            let formatter = DateFormatter(); formatter.timeStyle = .short
-            return "It's \(formatter.string(from: Date()))."
+        if text.contains("who are you") || text.contains("who is roomie") {
+            return "I'm Roomie, your independent assistant based on the Roomie character from Rec Room. In the game, Roomie is a customisable AI companion who chats, jokes, explores and hangs out with players. I'm not connected to the Rec Room game itself."
         }
-        if text.contains("date") || text.contains("today") {
-            let formatter = DateFormatter(); formatter.dateStyle = .full
-            return "Today is \(formatter.string(from: Date()))."
+        if text.contains("hello") || text.contains("hi") { return "Hey! Great to see you. Ready for a new quest?" }
+        if text.contains("time") {
+            let f = DateFormatter(); f.timeStyle = .short
+            return "It's \(f.string(from: Date()))."
         }
         if text.contains("joke") { return "Why did the avatar bring a ladder to the Rec Centre? To reach the next level." }
-        if text.contains("who are you") || text.contains("your name") { return "I'm Roomie, your personal companion. I use Gemini when you're online and my local command brain when you're offline." }
-        if text.contains("help") { return "When Wi-Fi and your Gemini key are available, I can have a proper AI conversation. Offline, I can still handle a few simple commands such as the time, date and jokes." }
-        if text.contains("thank") { return "You're welcome! Happy to help." }
-        return "I'm offline at the moment, so I can't answer that with Gemini. Please reconnect to Wi-Fi, or try asking me for the time, date or a joke."
+        return "I'm in offline buddy mode at the moment. Add/check your Gemini key and internet connection in Settings so I can use my online brain."
     }
 
     func speak(_ text: String) {
@@ -202,144 +385,458 @@ final class RoomieAssistant: ObservableObject {
         guard !listening else { return }
         SFSpeechRecognizer.requestAuthorization { [weak self] auth in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard auth == .authorized else { self.status = "Speech permission required"; return }
-                self.beginRecognition()
+                guard let self else { return }
+                guard auth == .authorized else { self.status = "Speech recognition permission required"; return }
+                AVAudioSession.sharedInstance().requestRecordPermission { allowed in
+                    DispatchQueue.main.async {
+                        guard allowed else { self.status = "Microphone permission required"; return }
+                        self.beginRecognition()
+                    }
+                }
             }
         }
     }
 
     private func beginRecognition() {
         do {
-            recognitionTask?.cancel(); recognitionTask = nil
+            recognitionTask?.cancel()
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            request = SFSpeechAudioBufferRecognitionRequest()
-            guard let request = request else { return }
-            request.shouldReportPartialResults = true
-            guard let speechRecognizer = speechRecognizer, speechRecognizer.isAvailable else { status = "Speech recognition unavailable"; return }
+            try session.setActive(true)
+            let speechRequest = SFSpeechAudioBufferRecognitionRequest()
+            request = speechRequest
+            speechRequest.shouldReportPartialResults = true
+            guard let recognizer = speechRecognizer, recognizer.isAvailable else { status = "Speech recognition unavailable"; return }
             let input = audioEngine.inputNode
             let format = input.outputFormat(forBus: 0)
             input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-            audioEngine.prepare(); try audioEngine.start()
-            listening = true; status = "Listening for ‘Hey Roomie’"; wakeTriggered = false
-            recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
-                guard let self = self else { return }
-                if let result = result {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in speechRequest.append(buffer) }
+            audioEngine.prepare()
+            try audioEngine.start()
+            listening = true
+            wakeTriggered = false
+            status = "Listening for Hey Roomie…"
+            recognitionTask = recognizer.recognitionTask(with: speechRequest) { [weak self] result, error in
+                guard let self else { return }
+                if let result {
                     let phrase = result.bestTranscription.formattedString
                     if !self.wakeTriggered && phrase.lowercased().contains("hey roomie") {
                         self.wakeTriggered = true
                         DispatchQueue.main.async {
                             self.status = "Roomie heard you — keep talking"
-                            self.messages.append(ChatMessage(text: "I'm listening. What do you need?", fromRoomie: true))
-                            self.speak("I'm listening. What do you need?")
+                            self.messages.append(ChatMessage(text: "I'm listening! What's the quest?", fromRoomie: true))
                         }
                     } else if self.wakeTriggered && result.isFinal {
                         let command = phrase.replacingOccurrences(of: "hey roomie", with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
-                        DispatchQueue.main.async { if !command.isEmpty { self.reply(to: command) }; self.stopListening() }
+                        DispatchQueue.main.async {
+                            if !command.isEmpty { self.send(command) }
+                            self.stopListening()
+                        }
                     }
                 }
                 if error != nil { DispatchQueue.main.async { self.stopListening() } }
             }
-        } catch { status = "Could not start microphone: \(error.localizedDescription)"; stopListening() }
+        } catch { status = "Microphone error: \(error.localizedDescription)"; stopListening() }
     }
 
     func stopListening() {
         if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
-        request?.endAudio(); recognitionTask?.cancel(); recognitionTask = nil; request = nil
+        request?.endAudio()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        request = nil
         listening = false
-        refreshStatus()
+        status = "Ready to explore"
     }
 }
+
+// MARK: - Camera and message composer
+
+struct CameraPicker: UIViewControllerRepresentable {
+    var onImage: (UIImage) -> Void
+    var onCancel: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage { parent.onImage(image) } else { parent.onCancel() }
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onCancel() }
+    }
+}
+
+struct MessageComposer: UIViewControllerRepresentable {
+    let body: String
+    func makeUIViewController(context: Context) -> MFMessageComposeViewController {
+        let composer = MFMessageComposeViewController()
+        composer.body = body
+        return composer
+    }
+    func updateUIViewController(_ uiViewController: MFMessageComposeViewController, context: Context) {}
+}
+
+// MARK: - GitHub release model
+
+struct RoomieRelease: Identifiable {
+    let id: String
+    let name: String
+    let tag: String
+    let notes: String
+    let htmlURL: URL?
+    let ipaURL: URL?
+    let publishedAt: String?
+}
+
+// MARK: - Rec Room-inspired UI
 
 struct ContentView: View {
     @StateObject private var roomie = RoomieAssistant()
     @State private var draft = ""
+    @State private var selectedTab = 0
+    @State private var showCamera = false
+    @State private var showMessageComposer = false
+    @State private var capturedImage: UIImage?
+    @State private var releases: [RoomieRelease] = []
+    @State private var updateStatus = "Checking GitHub releases…"
+    @State private var checkingUpdates = false
+    @State private var updateError = ""
+    private let currentVersion = "0.2"
+    // Release track used by the updater; the app's displayed version remains 0.2.
+    private let currentReleaseTrackVersion = "0.3"
+    @State private var apiKeyDraft = ""
+    @State private var showKey = false
+
+    private let navy = Color(red: 0.08, green: 0.12, blue: 0.25)
+    private let blue = Color(red: 0.12, green: 0.67, blue: 0.94)
+    private let orange = Color(red: 1.0, green: 0.55, blue: 0.20)
+    private let repo = "ThatOneRecRoomGuyThatsChill/HeyRoomieAI"
 
     var body: some View {
         ZStack {
-            LinearGradient(gradient: Gradient(colors: [Color(red: 0.035, green: 0.045, blue: 0.13), Color(red: 0.12, green: 0.055, blue: 0.24)]), startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
-            VStack(spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("HEY ROOMIE").font(.system(size: 25, weight: .black, design: .rounded)).tracking(2).foregroundColor(.white)
-                        Text("REC ROOM • PERSONAL COMPANION").font(.system(size: 9, weight: .bold, design: .rounded)).tracking(1.5).foregroundColor(Color.cyan.opacity(0.8))
-                    }
-                    Spacer()
-                    Button(action: { roomie.showSettings = true }) { Image(systemName: "gearshape.fill").foregroundColor(.white).padding(10).background(Color.white.opacity(0.1)).cornerRadius(12) }
-                    Circle().fill(roomie.isOnline && roomie.hasGeminiKey ? Color.green : Color.orange).frame(width: 10, height: 10).shadow(color: .cyan, radius: 8)
-                }.padding(.horizontal)
-                ZStack {
-                    Circle().stroke(Color.cyan.opacity(0.18), lineWidth: 1).frame(width: 142, height: 142)
-                    Circle().stroke(Color.purple.opacity(0.5), lineWidth: 2).frame(width: 112, height: 112)
-                    Circle().fill(LinearGradient(colors: [Color.cyan.opacity(0.9), Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 76, height: 76).shadow(color: .cyan.opacity(0.6), radius: 18)
-                    Image(systemName: "waveform").font(.system(size: 30, weight: .medium)).foregroundColor(.white)
-                }.padding(.top, 4)
-                Text(roomie.status).font(.caption).foregroundColor(.white.opacity(0.7))
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(roomie.messages) { message in
-                            HStack {
-                                if message.fromRoomie { bubble(message.text, mine: false); Spacer(minLength: 30) }
-                                else { Spacer(minLength: 30); bubble(message.text, mine: true) }
-                            }
-                        }
-                        if roomie.isThinking { HStack { ProgressView().tint(.cyan); Text("Roomie is thinking…").font(.caption).foregroundColor(.white.opacity(0.65)); Spacer() } }
-                    }.padding(.horizontal)
+            LinearGradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.22), Color(red: 0.10, green: 0.18, blue: 0.36), Color(red: 0.24, green: 0.12, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+            VStack(spacing: 0) {
+                header
+                Group {
+                    if selectedTab == 0 { chatView }
+                    else if selectedTab == 1 { updatesView }
+                    else { settingsView }
                 }
-                HStack(spacing: 8) {
-                    TextField("Talk to Roomie…", text: $draft).padding(12).background(Color.white.opacity(0.09)).cornerRadius(14).foregroundColor(.white)
-                    Button(action: { roomie.listening ? roomie.stopListening() : roomie.startListening() }) {
-                        Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").font(.system(size: 18, weight: .bold)).foregroundColor(.white).frame(width: 46, height: 46).background(roomie.listening ? Color.red : Color.purple).cornerRadius(14)
-                    }
-                    Button(action: { roomie.reply(to: draft); draft = "" }) {
-                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundColor(.white).frame(width: 46, height: 46).background(Color.cyan.opacity(0.75)).cornerRadius(14)
-                    }
-                }.padding(.horizontal)
-                Text("GEMINI WHEN ONLINE • LOCAL COMMANDS WHEN OFFLINE").font(.system(size: 8, weight: .bold)).tracking(0.8).foregroundColor(.white.opacity(0.45)).padding(.bottom, 4)
-            }.padding(.top, 12)
+                tabBar
+            }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $roomie.showSettings) { GeminiSettingsView(roomie: roomie) }
+        .sheet(isPresented: $showCamera) {
+            CameraPicker(onImage: { image in
+                capturedImage = image
+                showCamera = false
+                roomie.send("Please look at this photo and tell me what you notice.", image: image)
+            }, onCancel: { showCamera = false })
+        }
+        .sheet(isPresented: $showMessageComposer) {
+            MessageComposer(body: "Hey! Sent with help from Hey Roomie.")
+        }
+        .onAppear { apiKeyDraft = roomie.apiKey; Task { await checkForUpdates() } }
     }
 
-    private func bubble(_ text: String, mine: Bool) -> some View {
-        Text(text).font(.system(size: 14)).foregroundColor(.white).padding(12).background(mine ? Color.purple.opacity(0.65) : Color.white.opacity(0.10)).cornerRadius(15).overlay(RoundedRectangle(cornerRadius: 15).stroke(mine ? Color.purple.opacity(0.5) : Color.cyan.opacity(0.2), lineWidth: 1))
-    }
-}
-
-struct GeminiSettingsView: View {
-    @ObservedObject var roomie: RoomieAssistant
-    @Environment(\.presentationMode) private var presentationMode
-    @State private var apiKey = ""
-    @State private var message = ""
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("Gemini Free Tier")) {
-                    SecureField("Paste your NEW Gemini API key", text: $apiKey)
-                    Button("Save API key securely") {
-                        if roomie.saveGeminiKey(apiKey) { message = "Key saved in iOS Keychain."; apiKey = "" }
-                        else { message = "Could not save the key. Please try again." }
-                    }
-                    if roomie.hasGeminiKey {
-                        Text("A Gemini key is stored on this device.").font(.footnote).foregroundColor(.green)
-                        Button("Remove stored key", role: .destructive) { roomie.removeGeminiKey(); message = "Stored key removed." }
-                    }
-                    if !message.isEmpty { Text(message).font(.footnote) }
-                }
-                Section(footer: Text("The key is stored in this device's Keychain, but a key used directly in a mobile app can still be extracted by a determined attacker. For a public/shared release, use a private server proxy. Gemini Free Tier has changing usage limits and Google may use submitted content to improve its products.")) {
-                    HStack { Text("Model"); Spacer(); Text("Gemini 3.1 Flash-Lite").foregroundColor(.secondary) }
-                    HStack { Text("Connection"); Spacer(); Text(roomie.isOnline ? "Wi-Fi available" : "Offline").foregroundColor(.secondary) }
-                    HStack { Text("Fallback"); Spacer(); Text("Local commands").foregroundColor(.secondary) }
-                }
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [blue, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 48, height: 48)
+                RoomieAvatar(size: 42)
             }
-            .navigationTitle("Roomie Settings")
-            .navigationBarItems(trailing: Button("Done") { presentationMode.wrappedValue.dismiss() })
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HEY ROOMIE!").font(.system(size: 23, weight: .black, design: .rounded)).tracking(1.2)
+                Text("YOUR ROOMIVERSE BUDDY").font(.system(size: 9, weight: .heavy, design: .rounded)).tracking(1.5).foregroundColor(blue)
+            }
+            Spacer()
+            Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue)).frame(width: 11, height: 11)
+            Text(roomie.busy ? "THINKING" : (roomie.listening ? "LISTENING" : "READY")).font(.system(size: 9, weight: .black, design: .rounded))
+        }
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
+    }
+
+    private var chatView: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.07)).frame(width: 76, height: 76)
+                    Circle().stroke(blue.opacity(0.7), lineWidth: 3).frame(width: 68, height: 68)
+                    RoomieAvatar(size: 72)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ROOMIE").font(.system(size: 17, weight: .black, design: .rounded))
+                    Text(roomie.status).font(.caption).foregroundColor(.white.opacity(0.7))
+                    Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED").font(.system(size: 9, weight: .heavy)).foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
+                }
+                Spacer()
+                Button { showCamera = true } label: {
+                    Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+                .accessibilityLabel("Open camera and ask Roomie about a photo")
+            }
+            .padding(12).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 14)
+
+            if !roomie.lastError.isEmpty {
+                Text(roomie.lastError).font(.caption2).foregroundColor(.orange).padding(.horizontal, 16)
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(roomie.messages) { message in
+                        HStack {
+                            if message.fromRoomie {
+                                Text(message.text).font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(13).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 17)).overlay(RoundedRectangle(cornerRadius: 17).stroke(blue.opacity(0.35), lineWidth: 1))
+                                Spacer(minLength: 35)
+                            } else {
+                                Spacer(minLength: 35)
+                                Text(message.text).font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(13).background(Color.purple.opacity(0.65)).clipShape(RoundedRectangle(cornerRadius: 17))
+                            }
+                        }
+                    }
+                }.padding(.horizontal, 14).padding(.vertical, 6)
+            }
+            HStack(spacing: 8) {
+                TextField("Ask Roomie anything…", text: $draft).padding(13).background(Color.white.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 15)).foregroundColor(.white)
+                Button { roomie.listening ? roomie.stopListening() : roomie.startListening() } label: {
+                    Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44).background(roomie.listening ? Color.red : Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+                Button { let text = draft; draft = ""; roomie.send(text) } label: {
+                    Image(systemName: "arrow.up").font(.bold).frame(width: 44, height: 44).background(blue).clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+            }.padding(.horizontal, 14).padding(.bottom, 10)
+        }
+    }
+
+    private var updatesView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                sectionTitle("ROOMIE UPDATE BOARD", subtitle: "PATCH NOTES FROM THE ROOMIVERSE")
+                HStack(spacing: 12) {
+                    RoomieAvatar(size: 58)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("INSTALLED VERSION 0.2").font(.system(size: 13, weight: .black)).foregroundColor(.white)
+                        Text("You're running the current project baseline.").font(.caption2).foregroundColor(.white.opacity(0.65))
+                    }
+                    Spacer()
+                }.padding(14).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("GITHUB RELEASES").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                        Spacer()
+                        if checkingUpdates { ProgressView().tint(blue) }
+                    }
+                    Text(updateStatus).font(.system(size: 13, weight: .medium)).foregroundColor(.white.opacity(0.9))
+                    if !updateError.isEmpty { Text(updateError).font(.caption2).foregroundColor(.orange) }
+                    Button { Task { await checkForUpdates() } } label: {
+                        HStack { Image(systemName: "arrow.clockwise"); Text("CHECK FOR UPDATES") }
+                            .font(.system(size: 12, weight: .black)).frame(maxWidth: .infinity).padding(13).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 14))
+                    }.disabled(checkingUpdates)
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                if releases.isEmpty {
+                    updateCard(version: "0.2", title: "Roomie Gets a New Room", details: ["Rec Room-inspired dashboard", "Gemini chat and Roomie personality", "Camera photo questions with permission", "Backpack settings and voice controls"])
+                    updateCard(version: "0.1", title: "First Steps", details: ["Initial assistant interface", "Voice recognition prototype", "Offline command responses"])
+                } else {
+                    ForEach(releases) { release in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("\(release.tag)").font(.system(size: 11, weight: .black)).foregroundColor(orange)
+                                Spacer()
+                                if isNewer(release.tag, than: currentReleaseTrackVersion) {
+                                    Text("UPDATE AVAILABLE").font(.system(size: 9, weight: .black)).padding(.horizontal, 8).padding(.vertical, 5).background(Color.green.opacity(0.2)).foregroundColor(.green).clipShape(Capsule())
+                                }
+                            }
+                            Text(release.name).font(.system(size: 17, weight: .heavy, design: .rounded)).foregroundColor(.white)
+                            Text(release.notes.isEmpty ? "No release notes provided." : release.notes).font(.system(size: 12)).foregroundColor(.white.opacity(0.82))
+                            if let ipaURL = release.ipaURL, isNewer(release.tag, than: currentReleaseTrackVersion) {
+                                Button { openTrollStoreInstall(for: ipaURL) } label: {
+                                    Label("INSTALL WITH TROLLSTORE", systemImage: "arrow.down.app.fill")
+                                        .font(.system(size: 11, weight: .black)).frame(maxWidth: .infinity).padding(12).background(blue).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                            } else if isNewer(release.tag, than: currentReleaseTrackVersion) {
+                                Text("This release has no .ipa asset yet. Open the GitHub release to download its files.").font(.caption2).foregroundColor(.orange)
+                            }
+                            if let page = release.htmlURL {
+                                Button { UIApplication.shared.open(page) } label: {
+                                    Label("VIEW RELEASE ON GITHUB", systemImage: "safari").font(.system(size: 10, weight: .bold)).foregroundColor(blue)
+                                }
+                            }
+                        }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
+                }
+                Text("Roomie checks public GitHub Releases. When a new IPA is published, tap Install with TrollStore. TrollStore must be installed and its URL scheme enabled. iOS requires your confirmation; Roomie cannot silently replace itself.")
+                    .font(.caption2).foregroundColor(.white.opacity(0.58))
+            }.padding(16)
+        }
+    }
+
+    private var settingsView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                sectionTitle("BACKPACK & SETTINGS", subtitle: "MAKE ROOMIE YOUR OWN")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("GEMINI API").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    Text("Add a Google AI Studio key. It is saved in iOS Keychain on this device.")
+                        .font(.caption).foregroundColor(.white.opacity(0.7))
+                    SecureField("Paste your new Gemini API key", text: $apiKeyDraft).textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button("SAVE KEY") { roomie.apiKey = apiKeyDraft; roomie.saveAPIKey() }
+                            .font(.system(size: 11, weight: .black)).padding(12).background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 12))
+                        Button("TEST GEMINI") { roomie.apiKey = apiKeyDraft; roomie.saveAPIKey(); roomie.send("Reply with: Roomie online and ready!") }
+                            .font(.system(size: 11, weight: .black)).padding(12).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Text("Model: gemini-2.5-flash (editable in a future settings update). Free-tier availability and rate limits are controlled by Google.")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55))
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("DEVICE TOOLS").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    toolRow("Camera", detail: "Ask Roomie about a photo", icon: "camera.fill") { showCamera = true }
+                    toolRow("Messages", detail: "Open a message draft for you to review", icon: "message.fill") { showMessageComposer = true }
+                    toolRow("Voice", detail: "Microphone and speech recognition", icon: "mic.fill") { roomie.startListening() }
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                Text("iOS privacy: apps cannot be granted blanket access to every other app. iOS asks permission separately for protected data. Hey Roomie cannot read the Messages database or control other apps; it can open Apple's message composer so you review and send a message yourself. Camera access is requested only when you open the camera.")
+                    .font(.caption2).foregroundColor(.white.opacity(0.6))
+            }.padding(16)
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            tabButton("CHAT", icon: "bubble.left.and.bubble.right.fill", index: 0)
+            tabButton("UPDATES", icon: "sparkles", index: 1)
+            tabButton("BACKPACK", icon: "backpack.fill", index: 2)
+        }.padding(.top, 10).padding(.bottom, 8).background(Color.black.opacity(0.22))
+    }
+
+    private func tabButton(_ title: String, icon: String, index: Int) -> some View {
+        Button { selectedTab = index } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 18, weight: .bold))
+                Text(title).font(.system(size: 9, weight: .black)).tracking(0.8)
+            }.foregroundColor(selectedTab == index ? orange : .white.opacity(0.55)).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func sectionTitle(_ title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 21, weight: .black, design: .rounded)).tracking(0.8)
+            Text(subtitle).font(.system(size: 9, weight: .heavy)).tracking(1.4).foregroundColor(blue)
+        }
+    }
+
+    private func updateCard(version: String, title: String, details: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack { Text("VERSION \(version)").font(.system(size: 10, weight: .black)).foregroundColor(orange); Spacer(); Text("PATCH NOTES").font(.system(size: 8, weight: .bold)).foregroundColor(.white.opacity(0.5)) }
+            Text(title).font(.system(size: 17, weight: .heavy, design: .rounded))
+            ForEach(details, id: \.self) { item in
+                HStack(alignment: .top, spacing: 8) { Image(systemName: "checkmark.circle.fill").foregroundColor(blue); Text(item).font(.system(size: 12)).foregroundColor(.white.opacity(0.85)) }
+            }
+        }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func toolRow(_ title: String, detail: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 18)).foregroundColor(orange).frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                    Text(detail).font(.caption2).foregroundColor(.white.opacity(0.6))
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundColor(.white.opacity(0.5))
+            }.padding(10).background(Color.white.opacity(0.05)).clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    @MainActor
+    private func checkForUpdates() async {
+        checkingUpdates = true
+        updateError = ""
+        updateStatus = "Looking for published releases…"
+        defer { checkingUpdates = false }
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=10") else {
+            updateError = "The GitHub releases address is invalid."
+            return
+        }
+        do {
+            var request = URLRequest(url: url)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("HeyRoomie-iOS/0.2", forHTTPHeaderField: "User-Agent")
+            request.timeoutInterval = 20
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                updateStatus = "No public GitHub releases found yet."
+                updateError = "Publish a release with an IPA asset to make updates appear here."
+                releases = []
+                return
+            }
+            let payload = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+            releases = payload.compactMap { item in
+                let tag = item["tag_name"] as? String ?? ""
+                let name = item["name"] as? String ?? tag
+                let notes = item["body"] as? String ?? ""
+                let page = URL(string: item["html_url"] as? String ?? "")
+                let published = item["published_at"] as? String
+                let assets = item["assets"] as? [[String: Any]] ?? []
+                let ipa = assets.first(where: { (($0["name"] as? String ?? "").lowercased()).hasSuffix(".ipa") })
+                let ipaURL = URL(string: ipa?["browser_download_url"] as? String ?? "")
+                guard !tag.isEmpty else { return nil }
+                return RoomieRelease(id: tag, name: name, tag: tag, notes: notes, htmlURL: page, ipaURL: ipaURL, publishedAt: published)
+            }
+            if let newest = releases.first {
+                if isNewer(newest.tag, than: currentReleaseTrackVersion) {
+                    updateStatus = "A new version, \(newest.tag), is available!"
+                } else {
+                    updateStatus = "You're up to date on version \(currentVersion)."
+                }
+            } else {
+                updateStatus = "No published releases yet. Your installed version is 0.2."
+            }
+        } catch {
+            updateStatus = "Couldn't reach GitHub."
+            updateError = error.localizedDescription
+        }
+    }
+
+    private func isNewer(_ remoteTag: String, than localVersion: String) -> Bool {
+        func numbers(_ value: String) -> [Int] {
+            value.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        }
+        let remote = numbers(remoteTag)
+        let local = numbers(localVersion)
+        for index in 0..<max(remote.count, local.count) {
+            let a = index < remote.count ? remote[index] : 0
+            let b = index < local.count ? local[index] : 0
+            if a != b { return a > b }
+        }
+        return false
+    }
+
+    private func openTrollStoreInstall(for ipaURL: URL) {
+        var components = URLComponents()
+        components.scheme = "apple-magnifier"
+        components.host = "install"
+        components.queryItems = [URLQueryItem(name: "url", value: ipaURL.absoluteString)]
+        guard let installURL = components.url else {
+            updateError = "Could not create the TrollStore installation link."
+            return
+        }
+        UIApplication.shared.open(installURL) { accepted in
+            if !accepted {
+                updateError = "TrollStore did not open. Check that TrollStore is installed and URL Scheme is enabled in TrollStore Settings."
+            }
         }
     }
 }
