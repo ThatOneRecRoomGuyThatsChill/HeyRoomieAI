@@ -53,6 +53,7 @@ private final class LegacyRoomieAvatar: UIView {
     var outfitStyle = 0
     var outfitColour = 0
     var accessory = 0
+    var expression = 1
 
     private var skinColor: UIColor {
         let palette = [UIColor(red: 1.0, green: 0.82, blue: 0.68, alpha: 1),
@@ -128,19 +129,19 @@ private final class LegacyRoomieAvatar: UIView {
 
         // Face expressions
         UIColor.black.setFill()
-        let leftEye = CGRect(x: w * 0.32, y: h * 0.34, width: w * 0.08, height: avatarExpression == 2 ? h * 0.10 : h * 0.07)
-        let rightEye = CGRect(x: w * 0.60, y: h * 0.34, width: w * 0.08, height: avatarExpression == 2 ? h * 0.10 : h * 0.07)
+        let leftEye = CGRect(x: w * 0.32, y: h * 0.34, width: w * 0.08, height: expression == 2 ? h * 0.10 : h * 0.07)
+        let rightEye = CGRect(x: w * 0.60, y: h * 0.34, width: w * 0.08, height: expression == 2 ? h * 0.10 : h * 0.07)
         UIBezierPath(ovalIn: leftEye).fill()
-        if avatarExpression == 3 {
+        if expression == 3 {
             UIBezierPath(roundedRect: CGRect(x: w * 0.59, y: h * 0.37, width: w * 0.10, height: h * 0.025), cornerRadius: 2).fill()
         } else {
             UIBezierPath(ovalIn: rightEye).fill()
         }
         UIColor(red: 0.35, green: 0.12, blue: 0.14, alpha: 1).setStroke()
         let mouth = UIBezierPath()
-        if avatarExpression == 2 {
+        if expression == 2 {
             mouth.append(UIBezierPath(ovalIn: CGRect(x: w * 0.44, y: h * 0.46, width: w * 0.12, height: h * 0.12)))
-        } else if avatarExpression == 0 {
+        } else if expression == 0 {
             mouth.move(to: CGPoint(x: w * 0.43, y: h * 0.49))
             mouth.addLine(to: CGPoint(x: w * 0.57, y: h * 0.49))
         } else {
@@ -538,6 +539,7 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
         avatarView.outfitStyle = avatarOutfitStyle
         avatarView.outfitColour = avatarOutfitColour
         avatarView.accessory = avatarAccessory
+        avatarView.expression = avatarExpression
         avatarView.setNeedsDisplay()
     }
 
