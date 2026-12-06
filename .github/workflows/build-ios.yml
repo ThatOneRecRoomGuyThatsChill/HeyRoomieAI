@@ -50,7 +50,7 @@ jobs:
 
           test "$EXEC" = "HeyRoomie"
           test -f "$APP/$EXEC"
-          lipo -verify_arch arm64 "$APP/$EXEC"
+          file "$APP/$EXEC" | grep -q arm64
 
           echo "Executable and ARM64 architecture verified."
 
