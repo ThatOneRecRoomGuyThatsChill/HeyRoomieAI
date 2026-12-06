@@ -517,7 +517,7 @@ struct ContentView: View {
     @State private var updateError = ""
     private let currentVersion = "0.2"
     // Release track used by the updater; the app's displayed version remains 0.2.
-    private let currentReleaseTrackVersion = "0.3"
+    private let currentReleaseTrackVersion = "0.2"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
