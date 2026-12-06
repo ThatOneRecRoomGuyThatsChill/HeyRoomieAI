@@ -6,6 +6,7 @@
     <key>CFBundleIdentifier</key><string>com.roomie.recroomassistant</string>
     <key>CFBundleName</key><string>HeyRoomie</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleExecutable</key><string>HeyRoomie</string>
     <key>CFBundleShortVersionString</key><string>0.8.1</string>
     <key>CFBundleVersion</key><string>801</string>
     <key>LSRequiresIPhoneOS</key><true/>

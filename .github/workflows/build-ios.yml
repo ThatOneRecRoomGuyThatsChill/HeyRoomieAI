@@ -31,8 +31,12 @@ jobs:
           test -d "$LEGACY"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$MODERN/Info.plist" | grep -q "0.8.1"
           /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$MODERN/Info.plist" | grep -q "801"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$MODERN/Info.plist" | grep -qx "HeyRoomie"
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$LEGACY/Info.plist" | grep -q "12.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$LEGACY/Info.plist" | grep -qx "HeyRoomieLegacy"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$LEGACY/Info.plist" | grep -q "0.8.1"
+          test -f "$MODERN/HeyRoomie"
+          test -f "$LEGACY/HeyRoomieLegacy"
           file "$MODERN/HeyRoomie" | grep -q arm64
           file "$LEGACY/HeyRoomieLegacy" | grep -q arm64
       - name: Package and verify both TrollStore IPAs
@@ -46,12 +50,20 @@ jobs:
           mkdir -p build/verify-modern build/verify-legacy
           unzip -q build/HeyRoomie-TrollStore.ipa -d build/verify-modern
           unzip -q build/HeyRoomie-Legacy-iOS12-Unsigned.ipa -d build/verify-legacy
-          test -f build/verify-modern/Payload/HeyRoomie.app/HeyRoomie
-          test -f build/verify-legacy/Payload/HeyRoomieLegacy.app/HeyRoomieLegacy
-          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/verify-legacy/Payload/HeyRoomieLegacy.app/Info.plist | grep -q "12.0"
+          MODERN_IPA_APP="build/verify-modern/Payload/HeyRoomie.app"
+          LEGACY_IPA_APP="build/verify-legacy/Payload/HeyRoomieLegacy.app"
+          test -f "$MODERN_IPA_APP/HeyRoomie"
+          test -f "$LEGACY_IPA_APP/HeyRoomieLegacy"
+          test -x "$MODERN_IPA_APP/HeyRoomie"
+          test -x "$LEGACY_IPA_APP/HeyRoomieLegacy"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$MODERN_IPA_APP/Info.plist" | grep -qx "HeyRoomie"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$LEGACY_IPA_APP/Info.plist" | grep -qx "HeyRoomieLegacy"
+          file "$MODERN_IPA_APP/HeyRoomie" | grep -q arm64
+          file "$LEGACY_IPA_APP/HeyRoomieLegacy" | grep -q arm64
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$LEGACY_IPA_APP/Info.plist" | grep -q "12.0"
       - uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-0.8.1-Build800-Modern-and-iOS12-Legacy-IPAs
+          name: HeyRoomie-0.8.1-Build801-Modern-and-iOS12-Legacy-IPAs
           path: |
             build/HeyRoomie-TrollStore.ipa
             build/HeyRoomie-Legacy-iOS12-Unsigned.ipa
@@ -65,7 +77,7 @@ jobs:
           name: Hey Roomie v0.8.1 — Development builds
           prerelease: true
           body: |
-            Development builds for two device generations. The modern app restores the previous classic layout and retains the selectable top-buttons / Roomie-bottom layout. It adds avatar facial expressions, separate Camera and Photos selection, direct website opening, local chat deletion, and an updater fix for selecting the modern IPA. Gemini chat now uses Google's recommended Interactions API with local history replay, photo support, non-streaming JSON responses, server-side storage disabled, and redirect diagnostics.
+            Development builds for two device generations. The modern app restores the previous classic layout and retains the selectable top-buttons / Roomie-bottom layout. It adds avatar facial expressions, separate Camera and Photos selection, direct website opening, local chat deletion, and an updater fix for selecting the modern IPA. Gemini chat continues to use the existing generateContent API.
 
             - HeyRoomie-TrollStore.ipa: modern SwiftUI app, iOS 15 or later.
             - HeyRoomie-Legacy-iOS12-Unsigned.ipa: separate UIKit app target, minimum iOS 12.0, intended for older iPhones and iPod touch 6th generation. This is an unsigned IPA for normal signing/sideloading (for example, AltServer); TrollStore does not support iOS 12.

@@ -165,118 +165,74 @@ enum ParentPINStore {
     }
 }
 
-// MARK: - Gemini Interactions API client
+// MARK: - Gemini REST client
 
 final class GeminiClient {
+    // Use Gemini 3.8 Flash for online responses.
     var model = "gemini-3.8-flash"
-
-    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil,
-              juniorMode: Bool = false, strictJuniorReplies: Bool = true) async throws -> String {
+    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil, juniorMode: Bool = false, strictJuniorReplies: Bool = true) async throws -> String {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw NSError(domain: "Roomie", code: 401,
-                          userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
+            throw NSError(domain: "Roomie", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
         }
 
-        // The Interactions API accepts a timeline of user_input and model_output steps.
-        // Re-send the recent local history so chats remain device-managed and stateless.
-        var inputSteps: [[String: Any]] = history.suffix(12).map { message in
-            [
-                "type": message.fromRoomie ? "model_output" : "user_input",
-                "content": [["type": "text", "text": message.text]]
-            ]
+        var contents: [GeminiContent] = history.suffix(12).map { message in
+            GeminiContent(role: message.fromRoomie ? "model" : "user",
+                          parts: [GeminiPart(text: message.text, inlineData: nil)])
         }
 
         if let image = image, let jpeg = image.jpegData(compressionQuality: 0.65) {
-            let imagePart: [String: Any] = [
-                "type": "image",
-                "mime_type": "image/jpeg",
-                "data": jpeg.base64EncodedString()
-            ]
-            if let lastIndex = inputSteps.indices.last,
-               inputSteps[lastIndex]["type"] as? String == "user_input" {
-                var content = inputSteps[lastIndex]["content"] as? [[String: Any]] ?? []
-                content.append(imagePart)
-                inputSteps[lastIndex]["content"] = content
-            } else {
-                inputSteps.append([
-                    "type": "user_input",
-                    "content": [
-                        ["type": "text", "text": "Please describe or analyse this photo."],
-                        imagePart
-                    ]
-                ])
-            }
+            let base64 = jpeg.base64EncodedString()
+            let imagePart = GeminiPart(text: "Please describe or analyse this photo.", inlineData: .init(mimeType: "image/jpeg", data: base64))
+            contents.append(GeminiContent(role: "user", parts: [imagePart]))
         }
 
-        let juniorInstructions = juniorMode
-            ? "\n\nJUNIOR MODE: Keep all responses age-appropriate. Do not generate sexual content, graphic violence, instructions for dangerous or illegal activities, self-harm guidance, gambling guidance or manipulative content. Do not ask for a child's full name, address, school, contact details, passwords, precise location or private photographs. Do not encourage secrecy from parents or trusted carers. For serious, upsetting or unsafe situations, advise the child to speak to a trusted adult. "
-              + (strictJuniorReplies ? "Use conservative, child-appropriate language and redirect unsuitable requests calmly." : "")
-            : ""
+        let body = GeminiRequest(
+            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt + (juniorMode ? "\n\nJUNIOR MODE: Keep all responses age-appropriate. Do not generate sexual content, graphic violence, instructions for dangerous or illegal activities, self-harm guidance, gambling guidance or manipulative content. Do not ask for a child's full name, address, school, contact details, passwords, precise location or private photographs. Do not encourage secrecy from parents or trusted carers. For serious, upsetting or unsafe situations, advise the child to speak to a trusted adult. " + (strictJuniorReplies ? "Use conservative, child-appropriate language and redirect unsuitable requests calmly." : "") : ""), inlineData: nil)]),
+            contents: contents,
+            generationConfig: .init(maxOutputTokens: 2048)
+        )
 
-        let body: [String: Any] = [
-            "model": model,
-            "input": inputSteps,
-            "system_instruction": roomieSystemPrompt + juniorInstructions,
-            "generation_config": ["max_output_tokens": 2048],
-            "stream": false,
-            "store": false
-        ]
-
-        let encoded = try JSONSerialization.data(withJSONObject: body, options: [])
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/interactions") else {
-            throw NSError(domain: "Roomie", code: 400,
-                          userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini Interactions URL."])
+        let encoded = try JSONEncoder().encode(body)
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+            throw NSError(domain: "Roomie", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini request URL."])
         }
-
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.timeoutInterval = 45
+        request.timeoutInterval = 35
         request.httpBody = encoded
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "Gemini", code: 500,
-                          userInfo: [NSLocalizedDescriptionKey: "Gemini returned an invalid HTTP response."])
+            throw NSError(domain: "Roomie", code: 500, userInfo: [NSLocalizedDescriptionKey: "Gemini returned an invalid response."])
         }
-
-        let responseObject = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let decoded = try? JSONDecoder().decode(GeminiResponse.self, from: data)
+        let responseObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         if !(200...299).contains(http.statusCode) {
-            let message = (responseObject?["error"] as? [String: Any])?["message"] as? String
-                ?? String(data: data, encoding: .utf8).map { String($0.prefix(700)) }
-                ?? "No response body was supplied."
-            let redirectInfo: String
-            if (300...399).contains(http.statusCode) {
-                let location = http.value(forHTTPHeaderField: "Location") ?? "No Location header supplied"
-                let finalURL = http.url?.absoluteString ?? "Unknown response URL"
-                redirectInfo = " Redirect target: \(location). Response URL: \(finalURL)."
-            } else {
-                redirectInfo = ""
-            }
+            let message = decoded?.error?.message
+                ?? (responseObject?["error"] as? [String: Any])?["message"] as? String
+                ?? String(data: data, encoding: .utf8)
+                ?? "HTTP \(http.statusCode)"
             throw NSError(domain: "Gemini", code: http.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "Gemini Interactions API error (HTTP \(http.statusCode)): \(message).\(redirectInfo)"])
+                          userInfo: [NSLocalizedDescriptionKey: "Gemini API error (HTTP \(http.statusCode)): \(message)"])
         }
-
-        if let steps = responseObject?["steps"] as? [[String: Any]] {
-            let outputSteps = steps.filter { $0["type"] as? String == "model_output" }
-            let answer = outputSteps.compactMap { step -> String? in
-                guard let content = step["content"] as? [[String: Any]] else { return nil }
-                let text = content.compactMap { item -> String? in
-                    guard item["type"] as? String == "text" else { return nil }
-                    return item["text"] as? String
-                }.joined(separator: "\n")
-                return text.isEmpty ? nil : text
-            }.joined(separator: "\n")
-            if !answer.isEmpty { return answer }
+        if let answer = decoded?.candidates?.first?.content?.parts?.compactMap({ $0.text }).joined(separator: "\n"),
+           !answer.isEmpty { return answer }
+        if let candidates = responseObject?["candidates"] as? [[String: Any]],
+           let first = candidates.first,
+           let content = first["content"] as? [String: Any],
+           let parts = content["parts"] as? [[String: Any]] {
+            let text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if !text.isEmpty { return text }
         }
-
-        let apiError = (responseObject?["error"] as? [String: Any])?["message"] as? String
-        let status = responseObject?["status"] as? String ?? "unknown"
-        let raw = String(data: data, encoding: .utf8).map { String($0.prefix(700)) } ?? "No readable response body."
+        if let blockReason = (responseObject?["promptFeedback"] as? [String: Any])?["blockReason"] as? String {
+            throw NSError(domain: "Gemini", code: 403,
+                          userInfo: [NSLocalizedDescriptionKey: "Gemini blocked this request: \(blockReason). Try a different prompt."])
+        }
+        let raw = String(data: data, encoding: .utf8) ?? "No readable response body."
         throw NSError(domain: "Gemini", code: 502,
-                      userInfo: [NSLocalizedDescriptionKey: apiError ?? "Gemini returned no readable model output (interaction status: \(status)). Response: \(raw)"])
+                      userInfo: [NSLocalizedDescriptionKey: "Gemini returned a response that did not contain readable text. Response: \(String(raw.prefix(500)))"])
     }
 }
 
