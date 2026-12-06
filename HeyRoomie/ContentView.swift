@@ -25,10 +25,32 @@ The user's custom preference is to call you Roomie and activate voice interactio
 the phrase "Hey Roomie". If asked who you are, explain this identity clearly.
 """
 
-struct ChatMessage: Identifiable {
-    let id = UUID()
+struct ChatMessage: Identifiable, Codable {
+    let id: UUID
     let text: String
     let fromRoomie: Bool
+    let timestamp: Date
+
+    init(text: String, fromRoomie: Bool, id: UUID = UUID(), timestamp: Date = Date()) {
+        self.id = id
+        self.text = text
+        self.fromRoomie = fromRoomie
+        self.timestamp = timestamp
+    }
+}
+
+struct RoomieConversation: Identifiable, Codable {
+    let id: UUID
+    var title: String
+    var messages: [ChatMessage]
+    var updatedAt: Date
+
+    init(id: UUID = UUID(), title: String, messages: [ChatMessage], updatedAt: Date = Date()) {
+        self.id = id
+        self.title = title
+        self.messages = messages
+        self.updatedAt = updatedAt
+    }
 }
 
 struct GeminiPart: Codable {
@@ -130,7 +152,7 @@ enum KeychainStore {
 final class GeminiClient {
     // Use Gemini 3.8 Flash for online responses.
     var model = "gemini-3.8-flash"
-    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil) async throws -> String {
+    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil, juniorMode: Bool = false) async throws -> String {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NSError(domain: "Roomie", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
         }
@@ -147,18 +169,19 @@ final class GeminiClient {
         }
 
         let body = GeminiRequest(
-            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt, inlineData: nil)]),
+            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt + (juniorMode ? "\n\nJUNIOR MODE: Keep all responses age-appropriate, avoid adult themes, sexual content, graphic violence, dangerous instructions and requests for personal information. Encourage asking a trusted adult for help with serious problems." : ""), inlineData: nil)]),
             contents: contents,
             generationConfig: .init(maxOutputTokens: 2048)
         )
 
         let encoded = try JSONEncoder().encode(body)
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey)") else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw NSError(domain: "Roomie", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid Gemini request URL."])
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.timeoutInterval = 35
         request.httpBody = encoded
 
@@ -304,9 +327,15 @@ struct RoomieAvatar: View {
 
 @MainActor
 final class RoomieAssistant: ObservableObject {
-    @Published var messages: [ChatMessage] = [
-        ChatMessage(text: "Hey! I'm Roomie. Your Roomie buddy is ready. Ask me anything, or say “Hey Roomie”.", fromRoomie: true)
-    ]
+    @Published var conversations: [RoomieConversation] = []
+    @Published var activeConversationID: UUID?
+    @Published var messages: [ChatMessage] = [] {
+        didSet { saveActiveConversation() }
+    }
+    @Published var recognisedCommand = ""
+    @Published var juniorMode = UserDefaults.standard.bool(forKey: "heyroomie.juniorMode") {
+        didSet { UserDefaults.standard.set(juniorMode, forKey: "heyroomie.juniorMode") }
+    }
     @Published var listening = false
     @Published var busy = false
     @Published var status = "Ready to explore"
@@ -314,9 +343,82 @@ final class RoomieAssistant: ObservableObject {
     @Published var model = "gemini-3.8-flash"
     @Published var lastError = ""
 
+    private let conversationStorageKey = "heyroomie.local.conversations"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: conversationStorageKey),
+           let saved = try? JSONDecoder().decode([RoomieConversation].self, from: data) {
+            conversations = saved.sorted { $0.updatedAt > $1.updatedAt }
+        }
+        if let first = conversations.first {
+            activeConversationID = first.id
+            messages = first.messages
+        } else {
+            createNewConversation()
+        }
+    }
+
+    private func persistConversations() {
+        guard let data = try? JSONEncoder().encode(conversations) else { return }
+        UserDefaults.standard.set(data, forKey: conversationStorageKey)
+    }
+
+    private func saveActiveConversation() {
+        guard let activeConversationID,
+              let index = conversations.firstIndex(where: { $0.id == activeConversationID }) else { return }
+        conversations[index].messages = messages
+        conversations[index].updatedAt = Date()
+        if conversations[index].title == "New chat",
+           let firstUserMessage = messages.first(where: { !$0.fromRoomie }) {
+            conversations[index].title = String(firstUserMessage.text.prefix(36))
+        }
+        persistConversations()
+    }
+
+    private func createNewConversation() {
+        let greeting = ChatMessage(text: "Hey! I'm Roomie. Your Roomie buddy is ready. Ask me anything, or say “Hey Roomie”.", fromRoomie: true)
+        let conversation = RoomieConversation(title: "New chat", messages: [greeting])
+        conversations.insert(conversation, at: 0)
+        activeConversationID = conversation.id
+        messages = conversation.messages
+        if conversations.count > 30 { conversations = Array(conversations.prefix(30)) }
+        persistConversations()
+    }
+
+    func renameConversation(_ id: UUID, to title: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        conversations[index].title = String(cleaned.prefix(60))
+        persistConversations()
+    }
+
+    func openConversation(_ id: UUID) {
+        guard let conversation = conversations.first(where: { $0.id == id }) else { return }
+        if listening { stopListening() }
+        activeConversationID = id
+        messages = conversation.messages
+        lastError = ""
+        status = "Conversation opened"
+    }
+
+    func deleteConversation(_ id: UUID) {
+        conversations.removeAll { $0.id == id }
+        if activeConversationID == id {
+            if let next = conversations.first {
+                activeConversationID = next.id
+                messages = next.messages
+            } else {
+                createNewConversation()
+                return
+            }
+        }
+        persistConversations()
+    }
+
     func startNewChat() {
         if listening { stopListening() }
-        messages = [ChatMessage(text: "A fresh chat! What would you like to talk about?", fromRoomie: true)]
+        createNewConversation()
         lastError = ""
         status = "New chat ready"
     }
@@ -353,7 +455,7 @@ final class RoomieAssistant: ObservableObject {
         defer { busy = false }
         do {
             gemini.model = model
-            let answer = try await gemini.send(history: messages, apiKey: apiKey, image: image)
+            let answer = try await gemini.send(history: messages, apiKey: apiKey, image: image, juniorMode: juniorMode)
             messages.append(ChatMessage(text: answer, fromRoomie: true))
             status = "Gemini connected"
             speak(answer)
@@ -435,7 +537,10 @@ final class RoomieAssistant: ObservableObject {
                     } else if self.wakeTriggered && result.isFinal {
                         let command = phrase.replacingOccurrences(of: "hey roomie", with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
                         DispatchQueue.main.async {
-                            if !command.isEmpty { self.send(command) }
+                            if !command.isEmpty {
+                                self.recognisedCommand = command
+                                self.status = "Voice input ready — review it and tap Send"
+                            }
                             self.stopListening()
                         }
                     }
@@ -511,6 +616,12 @@ struct ContentView: View {
     @State private var showCamera = false
     @State private var showMessageComposer = false
     @State private var capturedImage: UIImage?
+    @State private var pendingMessage = ""
+    @State private var pendingImage: UIImage?
+    @State private var showSendConfirmation = false
+    @State private var showSavedConversations = false
+    @State private var webSearchQuery = ""
+    @AppStorage("heyroomie.layout.topControls") private var topControlsLayout = false
     @State private var releases: [RoomieRelease] = []
     @State private var updateStatus = "Checking GitHub releases…"
     @State private var checkingUpdates = false
@@ -519,9 +630,8 @@ struct ContentView: View {
     @State private var didPromptForUpdateThisSession = false
     @AppStorage("heyroomie.dismissedReleaseTag") private var dismissedReleaseTag = ""
     @Environment(\.scenePhase) private var scenePhase
-    private let currentVersion = "0.5.2"
-    // Release track used by the updater; the app's displayed version remains 0.2.
-    private let currentReleaseTrackVersion = "0.5.2"
+    private let currentVersion = "0.6.0"
+    private let currentReleaseTrackVersion = "0.6.0"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
@@ -538,13 +648,22 @@ struct ContentView: View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.22), Color(red: 0.10, green: 0.18, blue: 0.36), Color(red: 0.24, green: 0.12, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
             VStack(spacing: 0) {
-                header
-                Group {
-                    if selectedTab == 0 { chatView }
-                    else if selectedTab == 1 { updatesView }
-                    else { settingsView }
+                if topControlsLayout {
+                    tabBar
+                    Group {
+                        if selectedTab == 0 { chatView }
+                        else if selectedTab == 1 { updatesView }
+                        else { settingsView }
+                    }
+                } else {
+                    header
+                    Group {
+                        if selectedTab == 0 { chatView }
+                        else if selectedTab == 1 { updatesView }
+                        else { settingsView }
+                    }
+                    tabBar
                 }
-                tabBar
             }
         }
         .preferredColorScheme(.dark)
@@ -552,11 +671,49 @@ struct ContentView: View {
             CameraPicker(onImage: { image in
                 capturedImage = image
                 showCamera = false
-                roomie.send("Please look at this photo and tell me what you notice.", image: image)
+                pendingMessage = "Please look at this photo and tell me what you notice."
+                pendingImage = image
+                showSendConfirmation = true
             }, onCancel: { showCamera = false })
         }
         .sheet(isPresented: $showMessageComposer) {
             MessageComposer(body: "Hey! Sent with help from Hey Roomie.")
+        }
+        .sheet(isPresented: $showSavedConversations) {
+            NavigationView {
+                List {
+                    ForEach(roomie.conversations) { conversation in
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Conversation name", text: Binding(
+                                get: { conversation.title },
+                                set: { roomie.renameConversation(conversation.id, to: $0) }
+                            ))
+                            .font(.headline)
+                            Text(conversation.updatedAt, style: .date)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            HStack {
+                                Button("Open") {
+                                    roomie.openConversation(conversation.id)
+                                    showSavedConversations = false
+                                }
+                                Spacer()
+                                Button("Delete", role: .destructive) {
+                                    roomie.deleteConversation(conversation.id)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 5)
+                    }
+                }
+                .navigationTitle("Saved chats")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Done") { showSavedConversations = false }
+                    }
+                }
+            }
         }
         .sheet(isPresented: $showAvatarEditor) {
             NavigationView {
@@ -605,6 +762,28 @@ struct ContentView: View {
                 Task { await checkForUpdates() }
             }
         }
+        .onChange(of: roomie.recognisedCommand) { command in
+            if !command.isEmpty {
+                draft = command
+                roomie.recognisedCommand = ""
+            }
+        }
+        .confirmationDialog("Are you sure?", isPresented: $showSendConfirmation, titleVisibility: .visible) {
+            Button("Send") {
+                roomie.send(pendingMessage, image: pendingImage)
+                draft = ""
+                pendingMessage = ""
+                pendingImage = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingMessage = ""
+                pendingImage = nil
+            }
+        } message: {
+            Text(pendingImage == nil
+                 ? "This message will be sent to Google Gemini for a reply:\n\n\(pendingMessage)"
+                 : "Your message and selected photo will be sent to Google Gemini for analysis.\n\n\(pendingMessage)")
+        }
         .alert(item: $updatePromptRelease) { release in
             let notes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
             let detail = notes.isEmpty ? "A new Hey Roomie update is ready to install." : String(notes.prefix(420))
@@ -622,6 +801,16 @@ struct ContentView: View {
                     dismissedReleaseTag = release.tag
                 }
             )
+        }
+    }
+
+    private func openWebSearch() {
+        let query = webSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty,
+              var components = URLComponents(string: "https://www.google.com/search") else { return }
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        if let url = components.url {
+            UIApplication.shared.open(url)
         }
     }
 
@@ -654,31 +843,58 @@ struct ContentView: View {
 
     private var chatView: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Color.white.opacity(0.07)).frame(width: 76, height: 76)
-                    Circle().stroke(blue.opacity(0.7), lineWidth: 3).frame(width: 68, height: 68)
-                    RoomieAvatar(size: 72)
+            if !topControlsLayout {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.07)).frame(width: 76, height: 76)
+                        Circle().stroke(blue.opacity(0.7), lineWidth: 3).frame(width: 68, height: 68)
+                        RoomieAvatar(size: 72)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("ROOMIE").font(.system(size: 17, weight: .black, design: .rounded))
+                        Text(roomie.status).font(.caption).foregroundColor(.white.opacity(0.7))
+                        Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED").font(.system(size: 9, weight: .heavy)).foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
+                    }
+                    Spacer()
+                    Button {
+                        draft = ""
+                        roomie.startNewChat()
+                    } label: {
+                        Image(systemName: "plus.bubble.fill").font(.system(size: 17, weight: .bold)).frame(width: 42, height: 42).background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .accessibilityLabel("Start a new chat")
+                    Button { showCamera = true } label: {
+                        Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .accessibilityLabel("Open camera and ask Roomie about a photo")
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("ROOMIE").font(.system(size: 17, weight: .black, design: .rounded))
-                    Text(roomie.status).font(.caption).foregroundColor(.white.opacity(0.7))
-                    Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED").font(.system(size: 9, weight: .heavy)).foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
+                .padding(12).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 14)
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        roomie.startNewChat()
+                        draft = ""
+                    } label: {
+                        Label("NEW CHAT", systemImage: "plus.bubble.fill")
+                            .font(.system(size: 10, weight: .black))
+                            .frame(maxWidth: .infinity).padding(11)
+                            .background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Button { showCamera = true } label: {
+                        Label("PHOTO", systemImage: "camera.fill")
+                            .font(.system(size: 10, weight: .black))
+                            .frame(maxWidth: .infinity).padding(11)
+                            .background(orange).clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Button { showSavedConversations = true } label: {
+                        Label("CHATS", systemImage: "text.bubble")
+                            .font(.system(size: 10, weight: .black))
+                            .frame(maxWidth: .infinity).padding(11)
+                            .background(blue).clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
                 }
-                Spacer()
-                Button {
-                    draft = ""
-                    roomie.startNewChat()
-                } label: {
-                    Image(systemName: "plus.bubble.fill").font(.system(size: 17, weight: .bold)).frame(width: 42, height: 42).background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
-                }
-                .accessibilityLabel("Start a new chat")
-                Button { showCamera = true } label: {
-                    Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
-                }
-                .accessibilityLabel("Open camera and ask Roomie about a photo")
+                .padding(.horizontal, 14)
             }
-            .padding(12).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 14)
 
             if !roomie.lastError.isEmpty {
                 Text(roomie.lastError).font(.caption2).foregroundColor(.orange).padding(.horizontal, 16)
@@ -704,10 +920,36 @@ struct ContentView: View {
                 Button { roomie.listening ? roomie.stopListening() : roomie.startListening() } label: {
                     Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44).background(roomie.listening ? Color.red : Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
-                Button { let text = draft; draft = ""; roomie.send(text) } label: {
+                Button {
+                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    pendingMessage = text
+                    pendingImage = nil
+                    showSendConfirmation = true
+                } label: {
                     Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(blue).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
             }.padding(.horizontal, 14).padding(.bottom, 10)
+
+            if topControlsLayout {
+                HStack(spacing: 12) {
+                    RoomieAvatar(size: 66)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("ROOMIE").font(.system(size: 16, weight: .black, design: .rounded))
+                        Text(roomie.status).font(.caption2).foregroundColor(.white.opacity(0.7))
+                        Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI CONNECTED WHEN ONLINE")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundColor(blue)
+                    }
+                    Spacer()
+                    Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue)).frame(width: 10, height: 10)
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
         }
     }
 
@@ -790,6 +1032,27 @@ struct ContentView: View {
                 sectionTitle("BACKPACK & SETTINGS", subtitle: "MAKE ROOMIE YOUR OWN")
 
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("DISPLAY & LAYOUT").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    Toggle("Buttons at the top · Roomie at the bottom", isOn: $topControlsLayout)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(topControlsLayout ? "Top-controls layout is active." : "Classic layout is active.")
+                        .font(.caption2).foregroundColor(.white.opacity(0.6))
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("SAVED CONVERSATIONS").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    Text("Chats are stored on this device. They are not uploaded to a Hey Roomie account.")
+                        .font(.caption).foregroundColor(.white.opacity(0.68))
+                    Button { showSavedConversations = true } label: {
+                        Label("OPEN SAVED CHATS (\(roomie.conversations.count))", systemImage: "text.bubble")
+                            .font(.system(size: 11, weight: .black))
+                            .frame(maxWidth: .infinity).padding(12)
+                            .background(blue).foregroundColor(navy)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
                     Text("YOUR AVATAR").font(.system(size: 11, weight: .black)).foregroundColor(blue)
                     HStack(spacing: 12) {
                         Text(avatarEmoji)
@@ -810,6 +1073,32 @@ struct ContentView: View {
                             .background(blue).foregroundColor(navy)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("JUNIOR MODE").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    Toggle("Use age-appropriate replies", isOn: $roomie.juniorMode)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Junior Mode adds age-appropriate guidance to Gemini prompts. It is not a substitute for parental supervision or a system-level content filter.")
+                        .font(.caption2).foregroundColor(.white.opacity(0.6))
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("WEB SEARCH").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    TextField("Search the web…", text: $webSearchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                    Button {
+                        openWebSearch()
+                    } label: {
+                        Label("SEARCH IN YOUR BROWSER", systemImage: "safari")
+                            .font(.system(size: 11, weight: .black))
+                            .frame(maxWidth: .infinity).padding(12)
+                            .background(blue).foregroundColor(navy)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Text("Your search terms are sent to Google when you tap Search. The browser opens using your iPhone's default browser.")
+                        .font(.caption2).foregroundColor(.white.opacity(0.6))
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -842,11 +1131,19 @@ struct ContentView: View {
                     HStack {
                         Button("SAVE KEY") { roomie.apiKey = apiKeyDraft; roomie.saveAPIKey() }
                             .font(.system(size: 11, weight: .black)).padding(12).background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 12))
-                        Button("TEST GEMINI") { roomie.apiKey = apiKeyDraft; roomie.saveAPIKey(); roomie.send("Reply with: Roomie online and ready!") }
+                        Button("TEST GEMINI") {
+                        roomie.apiKey = apiKeyDraft
+                        roomie.saveAPIKey()
+                        pendingMessage = "Reply with: Roomie online and ready!"
+                        pendingImage = nil
+                        showSendConfirmation = true
+                    }
                             .font(.system(size: 11, weight: .black)).padding(12).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     Text("Active model: gemini-3.8-flash. Availability and rate limits depend on your Google AI Studio project.")
                         .font(.caption2).foregroundColor(.white.opacity(0.55))
+                    Text("Privacy: only messages or photos you explicitly confirm are sent to Google Gemini. Google's own data handling and retention terms apply; do not send sensitive information.")
+                        .font(.caption2).foregroundColor(.orange.opacity(0.85))
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -924,7 +1221,7 @@ struct ContentView: View {
         do {
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("HeyRoomie-iOS/0.5.2", forHTTPHeaderField: "User-Agent")
+            request.setValue("HeyRoomie-iOS/0.6.0", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 20
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
