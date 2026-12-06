@@ -37,7 +37,7 @@ jobs:
           test -f verify/Payload/HeyRoomie.app/HeyRoomie
       - uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-0.5.1-Build501-TrollStore-IPA
+          name: HeyRoomie-0.5.2-Build502-TrollStore-IPA
           path: build/HeyRoomie-TrollStore.ipa
           if-no-files-found: error
           retention-days: 14
@@ -45,10 +45,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.1
-          name: Hey Roomie v0.5.1
+          tag_name: v0.5.2
+          name: Hey Roomie v0.5.2
           body: |
-            Hey Roomie 0.5.1 patch release.
+            Hey Roomie 0.5.2 patch release.
 
             The app's displayed version remains 0.2. Install this IPA with TrollStore.
           generate_release_notes: true

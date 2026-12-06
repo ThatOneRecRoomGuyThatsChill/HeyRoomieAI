@@ -519,9 +519,9 @@ struct ContentView: View {
     @State private var didPromptForUpdateThisSession = false
     @AppStorage("heyroomie.dismissedReleaseTag") private var dismissedReleaseTag = ""
     @Environment(\.scenePhase) private var scenePhase
-    private let currentVersion = "0.2"
+    private let currentVersion = "0.5.2"
     // Release track used by the updater; the app's displayed version remains 0.2.
-    private let currentReleaseTrackVersion = "0.5.1"
+    private let currentReleaseTrackVersion = "0.5.2"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
@@ -718,7 +718,7 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     RoomieAvatar(size: 58)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("INSTALLED VERSION 0.2").font(.system(size: 13, weight: .black)).foregroundColor(.white)
+                        Text("INSTALLED VERSION \(currentVersion)").font(.system(size: 13, weight: .black)).foregroundColor(.white)
                         Text("Installed release track \(currentReleaseTrackVersion) · Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown")").font(.caption2).foregroundColor(.white.opacity(0.65))
                     }
                     Spacer()
@@ -924,7 +924,7 @@ struct ContentView: View {
         do {
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("HeyRoomie-iOS/0.2", forHTTPHeaderField: "User-Agent")
+            request.setValue("HeyRoomie-iOS/0.5.2", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 20
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -953,7 +953,7 @@ struct ContentView: View {
                     updateStatus = "You're up to date on version \(currentVersion)."
                 }
             } else {
-                updateStatus = "No published releases yet. Your installed version is 0.2."
+                updateStatus = "No published releases yet. Your installed version is \(currentVersion)."
             }
 
             // Prompt once per release until the user chooses Later or installs a newer build.
