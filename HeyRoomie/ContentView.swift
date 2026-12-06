@@ -515,6 +515,9 @@ struct ContentView: View {
     @State private var updateStatus = "Checking GitHub releases…"
     @State private var checkingUpdates = false
     @State private var updateError = ""
+    @State private var updatePromptRelease: RoomieRelease?
+    @State private var didPromptForUpdateThisSession = false
+    @Environment(\.scenePhase) private var scenePhase
     private let currentVersion = "0.2"
     // Release track used by the updater; the app's displayed version remains 0.2.
     private let currentReleaseTrackVersion = "0.2"
@@ -592,7 +595,31 @@ struct ContentView: View {
                 .navigationBarItems(trailing: Button("Done") { showAvatarEditor = false })
             }
         }
-        .onAppear { apiKeyDraft = roomie.apiKey; Task { await checkForUpdates() } }
+        .onAppear {
+            apiKeyDraft = roomie.apiKey
+            Task { await checkForUpdates() }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                Task { await checkForUpdates() }
+            }
+        }
+        .alert(item: $updatePromptRelease) { release in
+            let notes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = notes.isEmpty ? "A new Hey Roomie update is ready to install." : String(notes.prefix(420))
+            return Alert(
+                title: Text("\(release.name) is available"),
+                message: Text("\(release.tag)\n\n\(detail)"),
+                primaryButton: .default(Text("Install now")) {
+                    if let ipaURL = release.ipaURL {
+                        openTrollStoreInstall(for: ipaURL)
+                    } else if let page = release.htmlURL {
+                        UIApplication.shared.open(page)
+                    }
+                },
+                secondaryButton: .cancel(Text("Later"))
+            )
+        }
     }
 
     private var avatarTint: Color {
@@ -882,6 +909,7 @@ struct ContentView: View {
 
     @MainActor
     private func checkForUpdates() async {
+        guard !checkingUpdates else { return }
         checkingUpdates = true
         updateError = ""
         updateStatus = "Looking for published releases…"
@@ -923,6 +951,15 @@ struct ContentView: View {
                 }
             } else {
                 updateStatus = "No published releases yet. Your installed version is 0.2."
+            }
+
+            // Prompt once per app session for the newest release that includes an IPA.
+            if !didPromptForUpdateThisSession,
+               let available = releases.first(where: {
+                   isNewer($0.tag, than: currentReleaseTrackVersion) && $0.ipaURL != nil
+               }) {
+                didPromptForUpdateThisSession = true
+                updatePromptRelease = available
             }
         } catch {
             updateStatus = "Couldn't reach GitHub."
