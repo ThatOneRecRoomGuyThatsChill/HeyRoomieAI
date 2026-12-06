@@ -9,10 +9,12 @@ The main SwiftUI application includes:
 - Gemini assistant chat, with a confirmation step before typed messages or selected photos are sent to Google.
 - Two layouts: classic layout and an alternate layout with navigation/action buttons at the top and Roomie at the bottom.
 - Conversations saved locally on the device. Users can name, reopen and delete chats.
-- A custom 2D game-style avatar creator with selectable skin tones, hairstyles, hair colours, clothing styles, clothing colours and accessories. Avatar choices are saved locally and can be reset.
+- A custom 2D game-style avatar creator with selectable skin tones, facial expressions, hairstyles, hair colours, clothing styles, clothing colours and accessories. Avatar choices are saved locally and can be reset.
 - Junior Mode settings protected by a parent PIN stored in iOS Keychain.
 - Parent settings to enable Junior Mode, use stricter AI prompt guidance, and block web search, photo questions and voice input while Junior Mode is active.
 - Web searches opened in the user's default browser; the search query is sent to Google only after the user taps Search.
+- A direct website opener for addresses entered by the user.
+- A local delete-all-chats control.
 - Voice input is placed in the composer for review; the user must tap Send and confirm before it is sent to Gemini.
 - Gemini API key stored in iOS Keychain and sent in the `x-goog-api-key` request header, not in the URL.
 
@@ -29,9 +31,9 @@ A separate UIKit-only build is included for older devices:
 
 The legacy app is a simpler companion implementation and does not have feature parity with the modern app. Its IPA is unsigned and must be signed/sideloaded with a tool such as AltServer. TrollStore does not support iOS 12. AltServer's direct IPA sideloading supports iOS 9.3 or later, but free-account sideloads need to be reinstalled every 7 days. Physical-device validation is still required, particularly on iPod touch 6th generation.
 
-## Compact-screen layout
+## iPhone 7 interface
 
-The modern UI detects compact 667-point-high phones such as iPhone 7 and uses a tighter chat header, smaller action controls, compact navigation spacing and a dedicated brand strip in the top-controls layout. The message list receives the remaining available height. The update checker selects the modern TrollStore IPA rather than the separate legacy IPA.
+The compact-screen redesign has been reverted. The modern app uses the previous interface again, while retaining the optional top-buttons / Roomie-at-the-bottom layout. The updater selects the modern TrollStore IPA, not the iOS 12 legacy IPA.
 
 ## Build and install
 

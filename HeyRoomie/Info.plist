@@ -6,8 +6,8 @@
     <key>CFBundleIdentifier</key><string>com.roomie.recroomassistant</string>
     <key>CFBundleName</key><string>HeyRoomie</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.7.1</string>
-    <key>CFBundleVersion</key><string>701</string>
+    <key>CFBundleShortVersionString</key><string>0.8.0</string>
+    <key>CFBundleVersion</key><string>800</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>NSMicrophoneUsageDescription</key><string>Hey Roomie uses the microphone to listen for your wake phrase and voice commands while the app is open.</string>

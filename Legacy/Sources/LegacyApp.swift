@@ -126,16 +126,29 @@ private final class LegacyRoomieAvatar: UIView {
             }
         }
 
-        // Eyes and smile
+        // Face expressions
         UIColor.black.setFill()
-        UIBezierPath(ovalIn: CGRect(x: w * 0.32, y: h * 0.34, width: w * 0.08, height: h * 0.07)).fill()
-        UIBezierPath(ovalIn: CGRect(x: w * 0.60, y: h * 0.34, width: w * 0.08, height: h * 0.07)).fill()
+        let leftEye = CGRect(x: w * 0.32, y: h * 0.34, width: w * 0.08, height: avatarExpression == 2 ? h * 0.10 : h * 0.07)
+        let rightEye = CGRect(x: w * 0.60, y: h * 0.34, width: w * 0.08, height: avatarExpression == 2 ? h * 0.10 : h * 0.07)
+        UIBezierPath(ovalIn: leftEye).fill()
+        if avatarExpression == 3 {
+            UIBezierPath(roundedRect: CGRect(x: w * 0.59, y: h * 0.37, width: w * 0.10, height: h * 0.025), cornerRadius: 2).fill()
+        } else {
+            UIBezierPath(ovalIn: rightEye).fill()
+        }
         UIColor(red: 0.35, green: 0.12, blue: 0.14, alpha: 1).setStroke()
-        let smile = UIBezierPath()
-        smile.move(to: CGPoint(x: w * 0.42, y: h * 0.48))
-        smile.addQuadCurve(to: CGPoint(x: w * 0.58, y: h * 0.48), controlPoint: CGPoint(x: w * 0.50, y: h * 0.55))
-        smile.lineWidth = 2
-        smile.stroke()
+        let mouth = UIBezierPath()
+        if avatarExpression == 2 {
+            mouth.append(UIBezierPath(ovalIn: CGRect(x: w * 0.44, y: h * 0.46, width: w * 0.12, height: h * 0.12)))
+        } else if avatarExpression == 0 {
+            mouth.move(to: CGPoint(x: w * 0.43, y: h * 0.49))
+            mouth.addLine(to: CGPoint(x: w * 0.57, y: h * 0.49))
+        } else {
+            mouth.move(to: CGPoint(x: w * 0.42, y: h * 0.47))
+            mouth.addQuadCurve(to: CGPoint(x: w * 0.58, y: h * 0.47), controlPoint: CGPoint(x: w * 0.50, y: h * 0.56))
+        }
+        mouth.lineWidth = 2
+        mouth.stroke()
 
         // Optional accessories
         if accessory == 1 {
@@ -192,6 +205,7 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
     private var avatarOutfitStyle = UserDefaults.standard.integer(forKey: "legacy.avatar.outfitStyle")
     private var avatarOutfitColour = UserDefaults.standard.integer(forKey: "legacy.avatar.outfitColour")
     private var avatarAccessory = UserDefaults.standard.integer(forKey: "legacy.avatar.accessory")
+    private var avatarExpression = UserDefaults.standard.integer(forKey: "legacy.avatar.expression")
 
     private let rootStack = UIStackView()
     private let header = UILabel()
@@ -397,6 +411,20 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
             self.saveConversation()
             self.renderMessages()
         })
+        alert.addAction(UIAlertAction(title: "Delete all saved chats", style: .destructive) { _ in
+            let confirm = UIAlertController(title: "Delete all chats?",
+                                             message: "This removes the locally saved conversations from this device.",
+                                             preferredStyle: .alert)
+            confirm.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            confirm.addAction(UIAlertAction(title: "Delete all", style: .destructive) { _ in
+                self.conversations.removeAll()
+                self.activeID = UUID().uuidString
+                self.messages = [LegacyMessage(text: "Your local chat history was cleared. Start a new conversation.", fromRoomie: true)]
+                self.saveConversation()
+                self.renderMessages()
+            })
+            self.present(confirm, animated: true)
+        })
         for chat in conversations {
             let title = chat.title.isEmpty ? "Saved chat" : chat.title
             alert.addAction(UIAlertAction(title: title, style: .default) { _ in
@@ -450,7 +478,8 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
             ("Hair colour", 2, ["Dark brown", "Chestnut", "Blonde", "Midnight", "Pink"]),
             ("Outfit style", 3, ["Hoodie", "Jacket", "Sporty top", "Space suit"]),
             ("Outfit colour", 4, ["Blue", "Purple", "Red", "Green", "Orange"]),
-            ("Accessory", 5, ["None", "Glasses", "Headphones", "Cap"])
+            ("Accessory", 5, ["None", "Glasses", "Headphones", "Cap"]),
+            ("Facial expression", 6, ["Friendly", "Smiling", "Surprised", "Wink"])
         ]
         for choice in choices {
             alert.addAction(UIAlertAction(title: choice.0, style: .default) { _ in
@@ -460,6 +489,7 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
         alert.addAction(UIAlertAction(title: "Reset avatar", style: .destructive) { _ in
             self.avatarSkin = 0; self.avatarHair = 0; self.avatarHairColour = 0
             self.avatarOutfitStyle = 0; self.avatarOutfitColour = 0; self.avatarAccessory = 0
+            self.avatarExpression = 1
             self.saveAvatar()
             self.showAvatarEditor()
         })
@@ -478,6 +508,7 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
                 case 3: self.avatarOutfitStyle = index
                 case 4: self.avatarOutfitColour = index
                 case 5: self.avatarAccessory = index
+                case 6: self.avatarExpression = index
                 default: break
                 }
                 self.saveAvatar()
@@ -496,6 +527,7 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
         UserDefaults.standard.set(avatarOutfitStyle, forKey: "legacy.avatar.outfitStyle")
         UserDefaults.standard.set(avatarOutfitColour, forKey: "legacy.avatar.outfitColour")
         UserDefaults.standard.set(avatarAccessory, forKey: "legacy.avatar.accessory")
+        UserDefaults.standard.set(avatarExpression, forKey: "legacy.avatar.expression")
         updateAvatar()
     }
 
@@ -607,12 +639,41 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
         let alert = UIAlertController(title: "Web search", message: "Your search terms will be sent to Google.", preferredStyle: .alert)
         alert.addTextField { $0.placeholder = "Search the web" }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Search", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "Search Google", style: .default) { _ in
             let query = alert.textFields?.first?.text ?? ""
             if var parts = URLComponents(string: "https://www.google.com/search") {
                 parts.queryItems = [URLQueryItem(name: "q", value: query)]
                 if let url = parts.url { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
             }
+        })
+        alert.addAction(UIAlertAction(title: "Open a website", style: .default) { _ in
+            self.promptWebsiteAddress()
+        })
+        present(alert, animated: true)
+    }
+
+    private func promptWebsiteAddress() {
+        let alert = UIAlertController(title: "Open a website",
+                                      message: "Enter a website address. It will open in your chosen browser.",
+                                      preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "example.com"
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in
+            let raw = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let candidate = raw.contains("://") ? raw : "https://" + raw
+            guard let parts = URLComponents(string: candidate),
+                  let scheme = parts.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme),
+                  let host = parts.host, host.contains("."),
+                  let url = parts.url else {
+                self.status.text = "Enter a valid website address"
+                return
+            }
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
         })
         present(alert, animated: true)
     }
@@ -728,9 +789,27 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
             status.text = "Photo questions are blocked by Junior Mode parent settings"
             return
         }
-        guard UIImagePickerController.isSourceTypeAvailable(.photoLibrary) else { return }
+        let choice = UIAlertController(title: "Choose a photo source",
+                                       message: "Select one image to show Roomie. Nothing is shared until you confirm Send.",
+                                       preferredStyle: .actionSheet)
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            choice.addAction(UIAlertAction(title: "Take a photo", style: .default) { _ in
+                self.presentPhotoPicker(source: .camera)
+            })
+        }
+        if UIImagePickerController.isSourceTypeAvailable(.photoLibrary) {
+            choice.addAction(UIAlertAction(title: "Choose from Photos", style: .default) { _ in
+                self.presentPhotoPicker(source: .photoLibrary)
+            })
+        }
+        choice.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        presentPopoverSafe(choice)
+    }
+
+    private func presentPhotoPicker(source: UIImagePickerController.SourceType) {
+        guard UIImagePickerController.isSourceTypeAvailable(source) else { return }
         let picker = UIImagePickerController()
-        picker.sourceType = .photoLibrary
+        picker.sourceType = source
         picker.delegate = self
         present(picker, animated: true)
     }

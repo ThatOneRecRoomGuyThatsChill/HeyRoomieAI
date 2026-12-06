@@ -7,8 +7,8 @@
  <key>CFBundleName</key><string>HeyRoomieLegacy</string>
  <key>CFBundleExecutable</key><string>HeyRoomieLegacy</string>
  <key>CFBundlePackageType</key><string>APPL</string>
- <key>CFBundleShortVersionString</key><string>0.7.1</string>
- <key>CFBundleVersion</key><string>701</string>
+ <key>CFBundleShortVersionString</key><string>0.8.0</string>
+ <key>CFBundleVersion</key><string>800</string>
  <key>LSRequiresIPhoneOS</key><true/>
  <key>MinimumOSVersion</key><string>12.0</string>
  <key>NSCameraUsageDescription</key><string>Hey Roomie uses the camera when you choose to take a photo for a question.</string>
