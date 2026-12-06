@@ -119,6 +119,14 @@ enum KeychainStore {
     private static let account = "GeminiAPIKey"
 
     static func save(_ value: String) -> Bool {
+        save(value, account: account)
+    }
+
+    static func load() -> String? {
+        load(account: account)
+    }
+
+    static func save(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -132,7 +140,7 @@ enum KeychainStore {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    static func load() -> String? {
+    static func load(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -147,12 +155,22 @@ enum KeychainStore {
     }
 }
 
+enum ParentPINStore {
+    private static let account = "ParentControlsPIN"
+    static func save(_ pin: String) -> Bool {
+        KeychainStore.save(pin, account: account)
+    }
+    static func load() -> String? {
+        KeychainStore.load(account: account)
+    }
+}
+
 // MARK: - Gemini REST client
 
 final class GeminiClient {
     // Use Gemini 3.8 Flash for online responses.
     var model = "gemini-3.8-flash"
-    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil, juniorMode: Bool = false) async throws -> String {
+    func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil, juniorMode: Bool = false, strictJuniorReplies: Bool = true) async throws -> String {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NSError(domain: "Roomie", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
         }
@@ -169,7 +187,7 @@ final class GeminiClient {
         }
 
         let body = GeminiRequest(
-            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt + (juniorMode ? "\n\nJUNIOR MODE: Keep all responses age-appropriate, avoid adult themes, sexual content, graphic violence, dangerous instructions and requests for personal information. Encourage asking a trusted adult for help with serious problems." : ""), inlineData: nil)]),
+            systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt + (juniorMode ? "\n\nJUNIOR MODE: Keep all responses age-appropriate. Do not generate sexual content, graphic violence, instructions for dangerous or illegal activities, self-harm guidance, gambling guidance or manipulative content. Do not ask for a child's full name, address, school, contact details, passwords, precise location or private photographs. Do not encourage secrecy from parents or trusted carers. For serious, upsetting or unsafe situations, advise the child to speak to a trusted adult. " + (strictJuniorReplies ? "Use conservative, child-appropriate language and redirect unsuitable requests calmly." : "") : ""), inlineData: nil)]),
             contents: contents,
             generationConfig: .init(maxOutputTokens: 2048)
         )
@@ -214,6 +232,163 @@ private struct RoomieSmile: Shape {
             control: CGPoint(x: rect.midX, y: rect.maxY)
         )
         return path
+    }
+}
+
+// A separate, locally customisable game-style avatar used in the Backpack profile.
+struct CustomGameAvatar: View {
+    var skinTone: Int
+    var hairStyle: Int
+    var hairColour: Int
+    var outfit: Int
+    var outfitStyle: Int
+    var accessory: Int
+
+    private var skin: Color {
+        [Color(red: 1.0, green: 0.82, blue: 0.68),
+         Color(red: 0.91, green: 0.67, blue: 0.50),
+         Color(red: 0.72, green: 0.47, blue: 0.31),
+         Color(red: 0.43, green: 0.27, blue: 0.20)][min(max(skinTone, 0), 3)]
+    }
+    private var hair: Color {
+        [Color(red: 0.16, green: 0.10, blue: 0.08),
+         Color(red: 0.43, green: 0.25, blue: 0.12),
+         Color(red: 0.88, green: 0.68, blue: 0.28),
+         Color(red: 0.18, green: 0.16, blue: 0.25),
+         Color(red: 0.72, green: 0.25, blue: 0.43)][min(max(hairColour, 0), 4)]
+    }
+    private var clothes: Color {
+        [Color(red: 0.10, green: 0.48, blue: 0.85),
+         Color.purple, Color(red: 0.90, green: 0.25, blue: 0.38),
+         Color(red: 0.15, green: 0.60, blue: 0.40),
+         Color(red: 0.95, green: 0.48, blue: 0.12)][min(max(outfit, 0), 4)]
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            ZStack {
+                // Body and outfit
+                RoundedRectangle(cornerRadius: w * 0.18)
+                    .fill(clothes)
+                    .frame(width: w * 0.58, height: h * 0.34)
+                    .overlay(alignment: .center) {
+                        RoundedRectangle(cornerRadius: w * 0.04)
+                            .fill(Color.white.opacity(0.24))
+                            .frame(width: w * 0.18, height: h * 0.08)
+                    }
+                    .overlay(alignment: .center) {
+                        if outfitStyle == 1 {
+                            HStack(spacing: w * 0.22) {
+                                Capsule().fill(Color.white.opacity(0.78)).frame(width: 2, height: h * 0.27)
+                                Capsule().fill(Color.white.opacity(0.78)).frame(width: 2, height: h * 0.27)
+                            }
+                        } else if outfitStyle == 2 {
+                            VStack(spacing: h * 0.035) {
+                                Capsule().fill(Color.white.opacity(0.85)).frame(width: w * 0.37, height: h * 0.025)
+                                Capsule().fill(Color.white.opacity(0.85)).frame(width: w * 0.37, height: h * 0.025)
+                            }
+                        } else if outfitStyle == 3 {
+                            Circle().fill(Color.white.opacity(0.82)).frame(width: w * 0.14)
+                                .overlay(Image(systemName: "sparkle").font(.system(size: w * 0.09)).foregroundColor(clothes))
+                        }
+                    }
+                    .offset(y: h * 0.30)
+
+                if outfitStyle == 0 {
+                    Ellipse().stroke(clothes.opacity(0.85), lineWidth: w * 0.07)
+                        .frame(width: w * 0.43, height: h * 0.17)
+                        .offset(y: h * 0.22)
+                } else if outfitStyle == 3 {
+                    RoundedRectangle(cornerRadius: w * 0.08)
+                        .stroke(Color.white.opacity(0.75), lineWidth: 2)
+                        .frame(width: w * 0.65, height: h * 0.38)
+                        .offset(y: h * 0.30)
+                }
+
+                RoundedRectangle(cornerRadius: w * 0.08)
+                    .fill(skin)
+                    .frame(width: w * 0.18, height: h * 0.14)
+                    .offset(y: h * 0.12)
+
+                // Hair behind the face
+                if hairStyle == 2 || hairStyle == 3 {
+                    HStack(spacing: w * 0.42) {
+                        Capsule().fill(hair).frame(width: w * 0.16, height: h * 0.43)
+                        Capsule().fill(hair).frame(width: w * 0.16, height: h * 0.43)
+                    }
+                    .offset(y: -h * 0.02)
+                }
+
+                Ellipse()
+                    .fill(skin)
+                    .frame(width: w * 0.68, height: h * 0.53)
+                    .overlay(Ellipse().stroke(Color.black.opacity(0.12), lineWidth: 1))
+                    .offset(y: -h * 0.12)
+
+                // Hair style layer
+                Group {
+                    if hairStyle == 0 {
+                        Ellipse().fill(hair).frame(width: w * 0.70, height: h * 0.27)
+                            .offset(y: -h * 0.34)
+                        RoundedRectangle(cornerRadius: w * 0.08).fill(hair)
+                            .frame(width: w * 0.38, height: h * 0.10).offset(x: -w * 0.08, y: -h * 0.25)
+                    } else if hairStyle == 1 {
+                        HStack(spacing: 0) {
+                            ForEach(0..<5, id: \.self) { index in
+                                Capsule().fill(hair).frame(width: w * 0.17, height: h * (0.25 + CGFloat(index % 2) * 0.09))
+                            }
+                        }
+                        .frame(width: w * 0.82, height: h * 0.32)
+                        .offset(y: -h * 0.36)
+                    } else if hairStyle == 2 {
+                        Ellipse().fill(hair).frame(width: w * 0.75, height: h * 0.28)
+                            .offset(y: -h * 0.34)
+                        RoundedRectangle(cornerRadius: w * 0.08).fill(hair)
+                            .frame(width: w * 0.32, height: h * 0.12).offset(x: w * 0.08, y: -h * 0.25)
+                    } else {
+                        Ellipse().fill(hair).frame(width: w * 0.76, height: h * 0.32)
+                            .offset(y: -h * 0.34)
+                        Circle().fill(hair).frame(width: w * 0.22).offset(x: w * 0.20, y: -h * 0.48)
+                    }
+                }
+
+                // Eyes and smile
+                HStack(spacing: w * 0.16) {
+                    Circle().fill(Color.black).frame(width: w * 0.075)
+                    Circle().fill(Color.black).frame(width: w * 0.075)
+                }
+                .offset(y: -h * 0.14)
+                Capsule().fill(Color(red: 0.35, green: 0.12, blue: 0.14))
+                    .frame(width: w * 0.16, height: h * 0.025)
+                    .offset(y: h * 0.015)
+
+                // Accessories
+                Group {
+                    if accessory == 1 {
+                        HStack(spacing: w * 0.12) {
+                            Circle().stroke(Color.black, lineWidth: 2).frame(width: w * 0.20)
+                            Circle().stroke(Color.black, lineWidth: 2).frame(width: w * 0.20)
+                        }
+                        .overlay(Rectangle().fill(Color.black).frame(width: w * 0.12, height: 2))
+                        .offset(y: -h * 0.14)
+                    } else if accessory == 2 {
+                        HStack(spacing: w * 0.58) {
+                            Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.16)).frame(width: w * 0.10, height: h * 0.35)
+                            Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.16)).frame(width: w * 0.10, height: h * 0.35)
+                        }
+                        .offset(y: -h * 0.10)
+                    } else if accessory == 3 {
+                        Capsule().fill(Color(red: 0.10, green: 0.48, blue: 0.85))
+                            .frame(width: w * 0.80, height: h * 0.08)
+                            .offset(y: -h * 0.38)
+                    }
+                }
+            }
+            .frame(width: w, height: h)
+        }
+        .accessibilityLabel("Custom game avatar")
     }
 }
 
@@ -336,6 +511,9 @@ final class RoomieAssistant: ObservableObject {
     @Published var juniorMode = UserDefaults.standard.bool(forKey: "heyroomie.juniorMode") {
         didSet { UserDefaults.standard.set(juniorMode, forKey: "heyroomie.juniorMode") }
     }
+    @Published var strictJuniorReplies = UserDefaults.standard.object(forKey: "heyroomie.junior.strictReplies") == nil ? true : UserDefaults.standard.bool(forKey: "heyroomie.junior.strictReplies") {
+        didSet { UserDefaults.standard.set(strictJuniorReplies, forKey: "heyroomie.junior.strictReplies") }
+    }
     @Published var listening = false
     @Published var busy = false
     @Published var status = "Ready to explore"
@@ -455,7 +633,7 @@ final class RoomieAssistant: ObservableObject {
         defer { busy = false }
         do {
             gemini.model = model
-            let answer = try await gemini.send(history: messages, apiKey: apiKey, image: image, juniorMode: juniorMode)
+            let answer = try await gemini.send(history: messages, apiKey: apiKey, image: image, juniorMode: juniorMode, strictJuniorReplies: strictJuniorReplies)
             messages.append(ChatMessage(text: answer, fromRoomie: true))
             status = "Gemini connected"
             speak(answer)
@@ -607,6 +785,132 @@ struct RoomieRelease: Identifiable {
     let publishedAt: String?
 }
 
+struct ParentControlsView: View {
+    @Binding var juniorMode: Bool
+    @Binding var strictJuniorReplies: Bool
+    @Binding var allowWeb: Bool
+    @Binding var allowPhotos: Bool
+    @Binding var allowVoice: Bool
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var hasExistingPIN = false
+    @State private var unlocked = false
+    @State private var enteredPIN = ""
+    @State private var newPIN = ""
+    @State private var confirmPIN = ""
+    @State private var statusMessage = ""
+
+    var body: some View {
+        NavigationView {
+            Form {
+                if !unlocked {
+                    Section(header: Text(hasExistingPIN ? "PARENT ACCESS" : "CREATE PARENT PIN")) {
+                        if hasExistingPIN {
+                            SecureField("Parent PIN", text: $enteredPIN)
+                                .keyboardType(.numberPad)
+                            Button("Unlock parent controls") {
+                                if ParentPINStore.load() == enteredPIN {
+                                    unlocked = true
+                                    enteredPIN = ""
+                                    statusMessage = ""
+                                } else {
+                                    enteredPIN = ""
+                                    statusMessage = "That PIN is not correct."
+                                }
+                            }
+                        } else {
+                            Text("Create a 4–8 digit PIN before handing this device to a child. The PIN is stored in the iOS Keychain.")
+                                .font(.caption)
+                            SecureField("New parent PIN", text: $newPIN)
+                                .keyboardType(.numberPad)
+                            SecureField("Confirm parent PIN", text: $confirmPIN)
+                                .keyboardType(.numberPad)
+                            Button("Create PIN and unlock") {
+                                guard newPIN.count >= 4, newPIN.count <= 8,
+                                      newPIN.allSatisfy({ $0.isNumber }) else {
+                                    statusMessage = "Choose a PIN with 4–8 digits."
+                                    return
+                                }
+                                guard newPIN == confirmPIN else {
+                                    statusMessage = "The PINs do not match."
+                                    return
+                                }
+                                if ParentPINStore.save(newPIN) {
+                                    hasExistingPIN = true
+                                    unlocked = true
+                                    newPIN = ""
+                                    confirmPIN = ""
+                                    statusMessage = "Parent PIN saved in Keychain."
+                                } else {
+                                    statusMessage = "The PIN could not be saved to Keychain."
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section(header: Text("JUNIOR MODE")) {
+                        Toggle("Enable Junior Mode", isOn: $juniorMode)
+                        Text("When enabled, Roomie adds child-appropriate instructions to AI requests. This is not a perfect content filter and does not replace supervision.")
+                            .font(.caption)
+                    }
+                    Section(header: Text("PERMISSIONS WHILE JUNIOR MODE IS ON")) {
+                        Toggle("Allow web searches", isOn: $allowWeb)
+                        Toggle("Allow photo questions", isOn: $allowPhotos)
+                        Toggle("Allow voice input", isOn: $allowVoice)
+                    }
+                    Section(header: Text("AI GUIDANCE")) {
+                        Toggle("Use stricter child-safe guidance", isOn: $strictJuniorReplies)
+                        Text("This setting changes the instructions sent with confirmed Gemini requests. Gemini may still produce unsuitable output.")
+                            .font(.caption)
+                    }
+                    Section(header: Text("CHANGE PARENT PIN")) {
+                        SecureField("New 4–8 digit PIN", text: $newPIN)
+                            .keyboardType(.numberPad)
+                        SecureField("Confirm new PIN", text: $confirmPIN)
+                            .keyboardType(.numberPad)
+                        Button("Update parent PIN") {
+                            guard newPIN.count >= 4, newPIN.count <= 8,
+                                  newPIN.allSatisfy({ $0.isNumber }),
+                                  newPIN == confirmPIN else {
+                                statusMessage = "Enter matching PINs containing 4–8 digits."
+                                return
+                            }
+                            if ParentPINStore.save(newPIN) {
+                                newPIN = ""
+                                confirmPIN = ""
+                                statusMessage = "Parent PIN updated."
+                            } else {
+                                statusMessage = "The PIN could not be updated."
+                            }
+                        }
+                    }
+                    Section {
+                        Button("Lock parent controls") {
+                            unlocked = false
+                            hasExistingPIN = ParentPINStore.load() != nil
+                            statusMessage = ""
+                        }
+                    }
+                }
+
+                if !statusMessage.isEmpty {
+                    Section {
+                        Text(statusMessage).foregroundColor(.orange)
+                    }
+                }
+            }
+            .navigationBarTitle("Parent controls", displayMode: .inline)
+            .navigationBarItems(trailing: Button("Done") {
+                presentationMode.wrappedValue.dismiss()
+            })
+        }
+        .onAppear {
+            hasExistingPIN = ParentPINStore.load() != nil
+            unlocked = false
+        }
+    }
+}
+
 // MARK: - Rec Room-inspired UI
 
 struct ContentView: View {
@@ -636,8 +940,18 @@ struct ContentView: View {
     @State private var showKey = false
     @State private var showAvatarEditor = false
     @AppStorage("heyroomie.avatar.name") private var avatarName = "My Avatar"
-    @AppStorage("heyroomie.avatar.emoji") private var avatarEmoji = "😎"
     @AppStorage("heyroomie.avatar.colour") private var avatarColour = 0
+    @AppStorage("heyroomie.avatar.skin") private var avatarSkin = 0
+    @AppStorage("heyroomie.avatar.hairStyle") private var avatarHairStyle = 0
+    @AppStorage("heyroomie.avatar.hairColour") private var avatarHairColour = 0
+    @AppStorage("heyroomie.avatar.outfit") private var avatarOutfit = 0
+    @AppStorage("heyroomie.avatar.outfitStyle") private var avatarOutfitStyle = 0
+    @AppStorage("heyroomie.avatar.accessory") private var avatarAccessory = 0
+    @AppStorage("heyroomie.junior.allowWeb") private var allowWebInJunior = false
+    @AppStorage("heyroomie.junior.allowPhotos") private var allowPhotosInJunior = false
+    @AppStorage("heyroomie.junior.allowVoice") private var allowVoiceInJunior = false
+    @State private var showParentControls = false
+
 
     private let navy = Color(red: 0.08, green: 0.12, blue: 0.25)
     private let blue = Color(red: 0.12, green: 0.67, blue: 0.94)
@@ -721,37 +1035,87 @@ struct ContentView: View {
                     Section(header: Text("AVATAR NAME")) {
                         TextField("Name your avatar", text: $avatarName)
                     }
-                    Section(header: Text("FACE")) {
-                        Picker("Choose a face", selection: $avatarEmoji) {
-                            ForEach(["😎", "😊", "🤩", "🥸", "👾", "🐱", "🐸", "🦊", "🐼", "🤖"], id: \.self) {
-                                Text($0).tag($0)
-                            }
+                    Section(header: Text("SKIN TONE")) {
+                        Picker("Skin tone", selection: $avatarSkin) {
+                            Text("Light").tag(0)
+                            Text("Warm").tag(1)
+                            Text("Tan").tag(2)
+                            Text("Deep").tag(3)
                         }
                     }
-                    Section(header: Text("COLOUR")) {
-                        Picker("Avatar colour", selection: $avatarColour) {
-                            Text("Roomie Blue").tag(0)
+                    Section(header: Text("HAIRSTYLE")) {
+                        Picker("Style", selection: $avatarHairStyle) {
+                            Text("Short").tag(0)
+                            Text("Spiky").tag(1)
+                            Text("Bob").tag(2)
+                            Text("Long with bun").tag(3)
+                        }
+                        Picker("Hair colour", selection: $avatarHairColour) {
+                            Text("Dark brown").tag(0)
+                            Text("Chestnut").tag(1)
+                            Text("Blonde").tag(2)
+                            Text("Midnight").tag(3)
+                            Text("Pink").tag(4)
+                        }
+                    }
+                    Section(header: Text("OUTFIT")) {
+                        Picker("Clothing style", selection: $avatarOutfitStyle) {
+                            Text("Hoodie").tag(0)
+                            Text("Jacket").tag(1)
+                            Text("Sporty top").tag(2)
+                            Text("Space suit").tag(3)
+                        }
+                        Picker("Clothing colour", selection: $avatarOutfit) {
+                            Text("Blue").tag(0)
                             Text("Purple").tag(1)
-                            Text("Pink").tag(2)
+                            Text("Red").tag(2)
                             Text("Green").tag(3)
                             Text("Orange").tag(4)
                         }
                     }
-                    Section {
+                    Section(header: Text("ACCESSORIES")) {
+                        Picker("Accessory", selection: $avatarAccessory) {
+                            Text("None").tag(0)
+                            Text("Glasses").tag(1)
+                            Text("Headphones").tag(2)
+                            Text("Cap").tag(3)
+                        }
+                    }
+                    Section(header: Text("LIVE PREVIEW")) {
                         HStack {
                             Spacer()
-                            Text(avatarEmoji)
-                                .font(.system(size: 76))
-                                .frame(width: 130, height: 130)
-                                .background(avatarTint.opacity(0.25))
-                                .clipShape(RoundedRectangle(cornerRadius: 28))
+                            CustomGameAvatar(skinTone: avatarSkin, hairStyle: avatarHairStyle, hairColour: avatarHairColour, outfit: avatarOutfit, outfitStyle: avatarOutfitStyle, accessory: avatarAccessory)
+                                .frame(width: 150, height: 180)
+                                .padding(12)
+                                .background(avatarTint.opacity(0.16))
+                                .clipShape(RoundedRectangle(cornerRadius: 24))
                             Spacer()
+                        }
+                    }
+                    Section {
+                        Button("Delete custom avatar and reset to default", role: .destructive) {
+                            avatarSkin = 0
+                            avatarHairStyle = 0
+                            avatarHairColour = 0
+                            avatarOutfit = 0
+                            avatarOutfitStyle = 0
+                            avatarAccessory = 0
+                            avatarName = "My Avatar"
                         }
                     }
                 }
                 .navigationBarTitle("MAKE YOUR AVATAR", displayMode: .inline)
                 .navigationBarItems(trailing: Button("Done") { showAvatarEditor = false })
             }
+        }
+        .sheet(isPresented: $showParentControls) {
+            ParentControlsView(
+                juniorMode: $roomie.juniorMode,
+                strictJuniorReplies: $roomie.strictJuniorReplies,
+                allowWeb: $allowWebInJunior,
+                allowPhotos: $allowPhotosInJunior,
+                allowVoice: $allowVoiceInJunior
+            )
         }
         .onAppear {
             apiKeyDraft = roomie.apiKey
@@ -805,6 +1169,7 @@ struct ContentView: View {
     }
 
     private func openWebSearch() {
+        guard !roomie.juniorMode || allowWebInJunior else { return }
         let query = webSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty,
               var components = URLComponents(string: "https://www.google.com/search") else { return }
@@ -866,6 +1231,7 @@ struct ContentView: View {
                     Button { showCamera = true } label: {
                         Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
                     }
+                    .disabled(roomie.juniorMode && !allowPhotosInJunior)
                     .accessibilityLabel("Open camera and ask Roomie about a photo")
                 }
                 .padding(12).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 14)
@@ -886,6 +1252,7 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity).padding(11)
                             .background(orange).clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+                    .disabled(roomie.juniorMode && !allowPhotosInJunior)
                     Button { showSavedConversations = true } label: {
                         Label("CHATS", systemImage: "text.bubble")
                             .font(.system(size: 10, weight: .black))
@@ -920,6 +1287,7 @@ struct ContentView: View {
                 Button { roomie.listening ? roomie.stopListening() : roomie.startListening() } label: {
                     Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44).background(roomie.listening ? Color.red : Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
+                .disabled(roomie.juniorMode && !allowVoiceInJunior)
                 Button {
                     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { return }
@@ -1055,14 +1423,14 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("YOUR AVATAR").font(.system(size: 11, weight: .black)).foregroundColor(blue)
                     HStack(spacing: 12) {
-                        Text(avatarEmoji)
-                            .font(.system(size: 42))
-                            .frame(width: 66, height: 66)
+                        CustomGameAvatar(skinTone: avatarSkin, hairStyle: avatarHairStyle, hairColour: avatarHairColour, outfit: avatarOutfit, outfitStyle: avatarOutfitStyle, accessory: avatarAccessory)
+                            .frame(width: 70, height: 84)
+                            .padding(5)
                             .background(avatarTint.opacity(0.25))
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(avatarName.isEmpty ? "My Avatar" : avatarName).font(.system(size: 15, weight: .bold))
-                            Text("Custom profile avatar").font(.caption2).foregroundColor(.white.opacity(0.65))
+                            Text("Custom game-style avatar").font(.caption2).foregroundColor(.white.opacity(0.65))
                         }
                         Spacer()
                     }
@@ -1076,10 +1444,22 @@ struct ContentView: View {
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("JUNIOR MODE").font(.system(size: 11, weight: .black)).foregroundColor(blue)
-                    Toggle("Use age-appropriate replies", isOn: $roomie.juniorMode)
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Junior Mode adds age-appropriate guidance to Gemini prompts. It is not a substitute for parental supervision or a system-level content filter.")
+                    Text("JUNIOR MODE & PARENT CONTROLS").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    HStack {
+                        Text(roomie.juniorMode ? "Junior Mode is ON" : "Junior Mode is OFF")
+                            .font(.system(size: 14, weight: .bold))
+                        Spacer()
+                        Image(systemName: roomie.juniorMode ? "lock.shield.fill" : "shield")
+                            .foregroundColor(roomie.juniorMode ? .green : orange)
+                    }
+                    Button { showParentControls = true } label: {
+                        Label("OPEN PARENT CONTROLS", systemImage: "lock.fill")
+                            .font(.system(size: 11, weight: .black))
+                            .frame(maxWidth: .infinity).padding(12)
+                            .background(blue).foregroundColor(navy)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Text("A parent PIN is required to change Junior Mode and its permissions. These are app-level safeguards, not Apple's Screen Time controls or a guarantee that AI content is always safe.")
                         .font(.caption2).foregroundColor(.white.opacity(0.6))
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
@@ -1088,6 +1468,7 @@ struct ContentView: View {
                     TextField("Search the web…", text: $webSearchQuery)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
+                        .disabled(roomie.juniorMode && !allowWebInJunior)
                     Button {
                         openWebSearch()
                     } label: {
@@ -1097,8 +1478,14 @@ struct ContentView: View {
                             .background(blue).foregroundColor(navy)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    Text("Your search terms are sent to Google when you tap Search. The browser opens using your iPhone's default browser.")
-                        .font(.caption2).foregroundColor(.white.opacity(0.6))
+                    .disabled(roomie.juniorMode && !allowWebInJunior)
+                    if roomie.juniorMode && !allowWebInJunior {
+                        Text("Web search is blocked by the parent settings in Junior Mode.")
+                            .font(.caption2).foregroundColor(.orange)
+                    } else {
+                        Text("Your search terms are sent to Google when you tap Search. The browser opens using your iPhone's default browser.")
+                            .font(.caption2).foregroundColor(.white.opacity(0.6))
+                    }
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -1148,9 +1535,13 @@ struct ContentView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("DEVICE TOOLS").font(.system(size: 11, weight: .black)).foregroundColor(blue)
-                    toolRow("Camera", detail: "Ask Roomie about a photo", icon: "camera.fill") { showCamera = true }
+                    if !roomie.juniorMode || allowPhotosInJunior {
+                        toolRow("Camera", detail: "Ask Roomie about a photo", icon: "camera.fill") { showCamera = true }
+                    }
                     toolRow("Messages", detail: "Open a message draft for you to review", icon: "message.fill") { showMessageComposer = true }
-                    toolRow("Voice", detail: "Microphone and speech recognition", icon: "mic.fill") { roomie.startListening() }
+                    if !roomie.juniorMode || allowVoiceInJunior {
+                        toolRow("Voice", detail: "Microphone and speech recognition", icon: "mic.fill") { roomie.startListening() }
+                    }
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 Text("iOS privacy: apps cannot be granted blanket access to every other app. iOS asks permission separately for protected data. Hey Roomie cannot read the Messages database or control other apps; it can open Apple's message composer so you review and send a message yourself. Camera access is requested only when you open the camera.")
