@@ -934,8 +934,8 @@ struct ContentView: View {
     @State private var didPromptForUpdateThisSession = false
     @AppStorage("heyroomie.dismissedReleaseTag") private var dismissedReleaseTag = ""
     @Environment(\.scenePhase) private var scenePhase
-    private let currentVersion = "0.7.0"
-    private let currentReleaseTrackVersion = "0.7.0"
+    private let currentVersion = "0.7.1"
+    private let currentReleaseTrackVersion = "0.7.1"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
@@ -958,17 +958,24 @@ struct ContentView: View {
     private let orange = Color(red: 1.0, green: 0.55, blue: 0.20)
     private let repo = "ThatOneRecRoomGuyThatsChill/HeyRoomieAI"
 
+    // iPhone 7 / SE-class screens are only 667 pt high.
+    private var isCompactPhone: Bool {
+        UIScreen.main.bounds.height <= 667
+    }
+
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.22), Color(red: 0.10, green: 0.18, blue: 0.36), Color(red: 0.24, green: 0.12, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
             VStack(spacing: 0) {
                 if topControlsLayout {
+                    compactBrandHeader
                     tabBar
                     Group {
                         if selectedTab == 0 { chatView }
                         else if selectedTab == 1 { updatesView }
                         else { settingsView }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     header
                     Group {
@@ -976,9 +983,11 @@ struct ContentView: View {
                         else if selectedTab == 1 { updatesView }
                         else { settingsView }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     tabBar
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showCamera) {
@@ -1189,78 +1198,136 @@ struct ContentView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [blue, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 48, height: 48)
-                RoomieAvatar(size: 42)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("HEY ROOMIE!").font(.system(size: 23, weight: .black, design: .rounded)).tracking(1.2)
-                Text("YOUR ROOMIVERSE BUDDY").font(.system(size: 9, weight: .heavy, design: .rounded)).tracking(1.5).foregroundColor(blue)
+    private var compactBrandHeader: some View {
+        HStack(spacing: 9) {
+            RoomieAvatar(size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("HEY ROOMIE!")
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .tracking(0.7)
+                Text("YOUR ROOMIVERSE BUDDY")
+                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                    .tracking(1.0)
+                    .foregroundColor(blue)
             }
             Spacer()
-            Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue)).frame(width: 11, height: 11)
-            Text(roomie.busy ? "THINKING" : (roomie.listening ? "LISTENING" : "READY")).font(.system(size: 9, weight: .black, design: .rounded))
+            Circle()
+                .fill(roomie.busy ? orange : (roomie.listening ? .green : blue))
+                .frame(width: 9, height: 9)
+            Text(roomie.busy ? "THINKING" : (roomie.listening ? "LISTENING" : "READY"))
+                .font(.system(size: 8, weight: .black, design: .rounded))
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
+        .padding(.horizontal, 13)
+        .padding(.top, 5)
+        .padding(.bottom, 6)
+    }
+
+    private var header: some View {
+        HStack(spacing: isCompactPhone ? 9 : 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(LinearGradient(colors: [blue, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: isCompactPhone ? 40 : 48, height: isCompactPhone ? 40 : 48)
+                RoomieAvatar(size: isCompactPhone ? 35 : 42)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HEY ROOMIE!")
+                    .font(.system(size: isCompactPhone ? 19 : 23, weight: .black, design: .rounded))
+                    .tracking(0.8)
+                Text("YOUR ROOMIVERSE BUDDY")
+                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                    .tracking(1.1)
+                    .foregroundColor(blue)
+            }
+            Spacer()
+            Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue))
+                .frame(width: 9, height: 9)
+            Text(roomie.busy ? "THINKING" : (roomie.listening ? "LISTENING" : "READY"))
+                .font(.system(size: 8, weight: .black, design: .rounded))
+        }
+        .padding(.horizontal, 13)
+        .padding(.top, isCompactPhone ? 6 : 12)
+        .padding(.bottom, isCompactPhone ? 7 : 14)
     }
 
     private var chatView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: isCompactPhone ? 7 : 12) {
             if !topControlsLayout {
-                HStack(spacing: 12) {
+                HStack(spacing: isCompactPhone ? 8 : 12) {
                     ZStack {
-                        Circle().fill(Color.white.opacity(0.07)).frame(width: 76, height: 76)
-                        Circle().stroke(blue.opacity(0.7), lineWidth: 3).frame(width: 68, height: 68)
-                        RoomieAvatar(size: 72)
+                        Circle().fill(Color.white.opacity(0.07))
+                            .frame(width: isCompactPhone ? 58 : 76, height: isCompactPhone ? 58 : 76)
+                        Circle().stroke(blue.opacity(0.7), lineWidth: 2.5)
+                            .frame(width: isCompactPhone ? 52 : 68, height: isCompactPhone ? 52 : 68)
+                        RoomieAvatar(size: isCompactPhone ? 55 : 72)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("ROOMIE").font(.system(size: 17, weight: .black, design: .rounded))
-                        Text(roomie.status).font(.caption).foregroundColor(.white.opacity(0.7))
-                        Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED").font(.system(size: 9, weight: .heavy)).foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("ROOMIE")
+                            .font(.system(size: isCompactPhone ? 15 : 17, weight: .black, design: .rounded))
+                        Text(roomie.status)
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
+                        Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
+                            .lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Button {
                         draft = ""
                         roomie.startNewChat()
                     } label: {
-                        Image(systemName: "plus.bubble.fill").font(.system(size: 17, weight: .bold)).frame(width: 42, height: 42).background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
+                        Image(systemName: "plus.bubble.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: isCompactPhone ? 36 : 42, height: isCompactPhone ? 36 : 42)
+                            .background(Color.purple)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .accessibilityLabel("Start a new chat")
                     Button { showCamera = true } label: {
-                        Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: isCompactPhone ? 36 : 44, height: isCompactPhone ? 36 : 44)
+                            .background(orange)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .disabled(roomie.juniorMode && !allowPhotosInJunior)
                     .accessibilityLabel("Open camera and ask Roomie about a photo")
                 }
-                .padding(12).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 14)
+                .padding(isCompactPhone ? 8 : 12)
+                .background(Color.white.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, isCompactPhone ? 10 : 14)
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: isCompactPhone ? 6 : 10) {
                     Button {
                         roomie.startNewChat()
                         draft = ""
                     } label: {
                         Label("NEW CHAT", systemImage: "plus.bubble.fill")
-                            .font(.system(size: 10, weight: .black))
-                            .frame(maxWidth: .infinity).padding(11)
-                            .background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 12))
+                            .font(.system(size: isCompactPhone ? 9 : 10, weight: .black))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity).padding(.vertical, isCompactPhone ? 8 : 11)
+                            .background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 11))
                     }
                     Button { showCamera = true } label: {
                         Label("PHOTO", systemImage: "camera.fill")
-                            .font(.system(size: 10, weight: .black))
-                            .frame(maxWidth: .infinity).padding(11)
-                            .background(orange).clipShape(RoundedRectangle(cornerRadius: 12))
+                            .font(.system(size: isCompactPhone ? 9 : 10, weight: .black))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity).padding(.vertical, isCompactPhone ? 8 : 11)
+                            .background(orange).clipShape(RoundedRectangle(cornerRadius: 11))
                     }
                     .disabled(roomie.juniorMode && !allowPhotosInJunior)
                     Button { showSavedConversations = true } label: {
                         Label("CHATS", systemImage: "text.bubble")
-                            .font(.system(size: 10, weight: .black))
-                            .frame(maxWidth: .infinity).padding(11)
-                            .background(blue).clipShape(RoundedRectangle(cornerRadius: 12))
+                            .font(.system(size: isCompactPhone ? 9 : 10, weight: .black))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity).padding(.vertical, isCompactPhone ? 8 : 11)
+                            .background(blue).clipShape(RoundedRectangle(cornerRadius: 11))
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, isCompactPhone ? 10 : 14)
             }
 
             if !roomie.lastError.isEmpty {
@@ -1268,24 +1335,50 @@ struct ContentView: View {
             }
 
             ScrollView {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: isCompactPhone ? 7 : 10) {
                     ForEach(roomie.messages) { message in
                         HStack {
                             if message.fromRoomie {
-                                Text(message.text).font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(13).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 17)).overlay(RoundedRectangle(cornerRadius: 17).stroke(blue.opacity(0.35), lineWidth: 1))
-                                Spacer(minLength: 35)
+                                Text(message.text)
+                                    .font(.system(size: isCompactPhone ? 13 : 14, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .padding(isCompactPhone ? 10 : 13)
+                                    .frame(maxWidth: UIScreen.main.bounds.width * 0.76, alignment: .leading)
+                                    .background(Color.white.opacity(0.12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 15))
+                                    .overlay(RoundedRectangle(cornerRadius: 15).stroke(blue.opacity(0.35), lineWidth: 1))
+                                Spacer(minLength: 22)
                             } else {
-                                Spacer(minLength: 35)
-                                Text(message.text).font(.system(size: 14, weight: .medium)).foregroundColor(.white).padding(13).background(Color.purple.opacity(0.65)).clipShape(RoundedRectangle(cornerRadius: 17))
+                                Spacer(minLength: 22)
+                                Text(message.text)
+                                    .font(.system(size: isCompactPhone ? 13 : 14, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .padding(isCompactPhone ? 10 : 13)
+                                    .frame(maxWidth: UIScreen.main.bounds.width * 0.76, alignment: .leading)
+                                    .background(Color.purple.opacity(0.65))
+                                    .clipShape(RoundedRectangle(cornerRadius: 15))
                             }
                         }
                     }
-                }.padding(.horizontal, 14).padding(.vertical, 6)
+                }
+                .padding(.horizontal, isCompactPhone ? 10 : 14)
+                .padding(.vertical, 5)
             }
-            HStack(spacing: 8) {
-                TextField("Ask Roomie anything…", text: $draft).padding(13).background(Color.white.opacity(0.10)).clipShape(RoundedRectangle(cornerRadius: 15)).foregroundColor(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: isCompactPhone ? 6 : 8) {
+                TextField("Ask Roomie anything…", text: $draft)
+                    .font(.system(size: 14))
+                    .lineLimit(1)
+                    .padding(.horizontal, 11)
+                    .frame(height: isCompactPhone ? 40 : 44)
+                    .background(Color.white.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                    .foregroundColor(.white)
                 Button { roomie.listening ? roomie.stopListening() : roomie.startListening() } label: {
-                    Image(systemName: roomie.listening ? "stop.fill" : "mic.fill").frame(width: 44, height: 44).background(roomie.listening ? Color.red : Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
+                    Image(systemName: roomie.listening ? "stop.fill" : "mic.fill")
+                        .frame(width: isCompactPhone ? 39 : 44, height: isCompactPhone ? 40 : 44)
+                        .background(roomie.listening ? Color.red : Color.purple)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(roomie.juniorMode && !allowVoiceInJunior)
                 Button {
@@ -1295,28 +1388,39 @@ struct ContentView: View {
                     pendingImage = nil
                     showSendConfirmation = true
                 } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(blue).clipShape(RoundedRectangle(cornerRadius: 14))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .bold))
+                        .frame(width: isCompactPhone ? 39 : 44, height: isCompactPhone ? 40 : 44)
+                        .background(blue)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-            }.padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            .padding(.horizontal, isCompactPhone ? 10 : 14)
+            .padding(.bottom, isCompactPhone ? 5 : 10)
 
             if topControlsLayout {
-                HStack(spacing: 12) {
-                    RoomieAvatar(size: 66)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("ROOMIE").font(.system(size: 16, weight: .black, design: .rounded))
-                        Text(roomie.status).font(.caption2).foregroundColor(.white.opacity(0.7))
+                HStack(spacing: 9) {
+                    RoomieAvatar(size: isCompactPhone ? 50 : 66)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ROOMIE").font(.system(size: isCompactPhone ? 14 : 16, weight: .black, design: .rounded))
+                        Text(roomie.status)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
                         Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI CONNECTED WHEN ONLINE")
-                            .font(.system(size: 8, weight: .heavy))
+                            .font(.system(size: 7, weight: .heavy))
                             .foregroundColor(blue)
+                            .lineLimit(1)
                     }
-                    Spacer()
-                    Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue)).frame(width: 10, height: 10)
+                    Spacer(minLength: 4)
+                    Circle().fill(roomie.busy ? orange : (roomie.listening ? .green : blue))
+                        .frame(width: 9, height: 9)
                 }
-                .padding(10)
+                .padding(isCompactPhone ? 7 : 10)
                 .background(Color.white.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .padding(.horizontal, isCompactPhone ? 10 : 14)
+                .padding(.bottom, isCompactPhone ? 5 : 10)
             }
         }
     }
@@ -1555,15 +1659,21 @@ struct ContentView: View {
             tabButton("CHAT", icon: "bubble.left.and.bubble.right.fill", index: 0)
             tabButton("UPDATES", icon: "sparkles", index: 1)
             tabButton("BACKPACK", icon: "backpack.fill", index: 2)
-        }.padding(.top, 10).padding(.bottom, 8).background(Color.black.opacity(0.22))
+        }
+        .padding(.top, isCompactPhone ? 5 : 10)
+        .padding(.bottom, isCompactPhone ? 5 : 8)
+        .background(Color.black.opacity(0.22))
     }
 
     private func tabButton(_ title: String, icon: String, index: Int) -> some View {
         Button { selectedTab = index } label: {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 18, weight: .bold))
-                Text(title).font(.system(size: 9, weight: .black)).tracking(0.8)
-            }.foregroundColor(selectedTab == index ? orange : .white.opacity(0.55)).frame(maxWidth: .infinity)
+            VStack(spacing: isCompactPhone ? 3 : 5) {
+                Image(systemName: icon).font(.system(size: isCompactPhone ? 16 : 18, weight: .bold))
+                Text(title).font(.system(size: 8, weight: .black)).tracking(0.6)
+            }
+            .foregroundColor(selectedTab == index ? orange : .white.opacity(0.55))
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
     }
 
@@ -1612,7 +1722,7 @@ struct ContentView: View {
         do {
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("HeyRoomie-iOS/0.7.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("HeyRoomie-iOS/0.7.1", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 20
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -1629,7 +1739,13 @@ struct ContentView: View {
                 let page = URL(string: item["html_url"] as? String ?? "")
                 let published = item["published_at"] as? String
                 let assets = item["assets"] as? [[String: Any]] ?? []
-                let ipa = assets.first(where: { (($0["name"] as? String ?? "").lowercased()).hasSuffix(".ipa") })
+                // Prefer the modern app's IPA, not the separate iOS 12 legacy IPA.
+                let modernIPA = assets.first(where: {
+                    ($0["name"] as? String ?? "") == "HeyRoomie-TrollStore.ipa"
+                })
+                let ipa = modernIPA ?? assets.first(where: {
+                    (($0["name"] as? String ?? "").lowercased()).hasSuffix(".ipa")
+                })
                 let ipaURL = URL(string: ipa?["browser_download_url"] as? String ?? "")
                 guard !tag.isEmpty else { return nil }
                 return RoomieRelease(id: tag, name: name, tag: tag, notes: notes, htmlURL: page, ipaURL: ipaURL, publishedAt: published)

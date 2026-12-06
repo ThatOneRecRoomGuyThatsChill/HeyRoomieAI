@@ -29,6 +29,10 @@ A separate UIKit-only build is included for older devices:
 
 The legacy app is a simpler companion implementation and does not have feature parity with the modern app. Its IPA is unsigned and must be signed/sideloaded with a tool such as AltServer. TrollStore does not support iOS 12. AltServer's direct IPA sideloading supports iOS 9.3 or later, but free-account sideloads need to be reinstalled every 7 days. Physical-device validation is still required, particularly on iPod touch 6th generation.
 
+## Compact-screen layout
+
+The modern UI detects compact 667-point-high phones such as iPhone 7 and uses a tighter chat header, smaller action controls, compact navigation spacing and a dedicated brand strip in the top-controls layout. The message list receives the remaining available height. The update checker selects the modern TrollStore IPA rather than the separate legacy IPA.
+
 ## Build and install
 
 - Modern project: `HeyRoomie.xcodeproj`, scheme `HeyRoomie`, deployment target iOS 15.0.
