@@ -6,7 +6,7 @@ Hey Roomie is an independent, fan-inspired AI companion app with an original Roo
 
 ### Modern app — iOS 15 and later
 The main SwiftUI application includes:
-- Gemini assistant chat, with a confirmation step before typed messages or selected photos are sent to Google.
+- Gemini assistant chat through Google's Interactions API, with a confirmation step before typed messages or selected photos are sent to Google. Recent local chat history is replayed with each request, and server-side interaction storage is disabled.
 - Two layouts: classic layout and an alternate layout with navigation/action buttons at the top and Roomie at the bottom.
 - Conversations saved locally on the device. Users can name, reopen and delete chats.
 - A custom 2D game-style avatar creator with selectable skin tones, facial expressions, hairstyles, hair colours, clothing styles, clothing colours and accessories. Avatar choices are saved locally and can be reset.
@@ -16,7 +16,7 @@ The main SwiftUI application includes:
 - A direct website opener for addresses entered by the user.
 - A local delete-all-chats control.
 - Voice input is placed in the composer for review; the user must tap Send and confirm before it is sent to Gemini.
-- Gemini API key stored in iOS Keychain and sent in the `x-goog-api-key` request header, not in the URL.
+- Gemini API key stored in iOS Keychain and sent in the `x-goog-api-key` request header, not in the URL. HTTP errors include redirect details when the service returns a redirect.
 
 ### Legacy app — iOS 12 and later
 A separate UIKit-only build is included for older devices:
@@ -51,7 +51,7 @@ Parent PIN controls are app-level restrictions. They are not integrated with App
 - Conversations and avatar settings are stored locally in app storage; there is no Hey Roomie account or Hey Roomie chat server.
 - Parent PIN is stored in iOS Keychain.
 - Typed prompts and selected photos are not sent to Gemini until the user confirms.
-- Confirmed prompts and selected photos are sent to Google Gemini; Google's own data handling, logging and retention terms apply.
+- Confirmed prompts and selected photos are sent to Google Gemini for inference. The Interactions API request sets `store=false`, so it opts out of server-side interaction storage; Google's service processing terms still apply.
 - Search terms are sent to Google when the user taps the browser-search button.
 - Apple Speech recognition and iOS permission services may process data under Apple's own terms. Voice recognition is not guaranteed to be fully offline.
 - The project does not intentionally include analytics, advertising SDKs or behavioural tracking.

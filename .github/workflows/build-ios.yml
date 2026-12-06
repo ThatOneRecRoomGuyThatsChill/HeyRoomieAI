@@ -29,10 +29,10 @@ jobs:
           LEGACY="build/LegacyDerivedData/Build/Products/Release-iphoneos/HeyRoomieLegacy.app"
           test -d "$MODERN"
           test -d "$LEGACY"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$MODERN/Info.plist" | grep -q "0.8.0"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$MODERN/Info.plist" | grep -q "800"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$MODERN/Info.plist" | grep -q "0.8.1"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$MODERN/Info.plist" | grep -q "801"
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$LEGACY/Info.plist" | grep -q "12.0"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$LEGACY/Info.plist" | grep -q "0.8.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$LEGACY/Info.plist" | grep -q "0.8.1"
           file "$MODERN/HeyRoomie" | grep -q arm64
           file "$LEGACY/HeyRoomieLegacy" | grep -q arm64
       - name: Package and verify both TrollStore IPAs
@@ -51,7 +51,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/verify-legacy/Payload/HeyRoomieLegacy.app/Info.plist | grep -q "12.0"
       - uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-0.8.0-Build800-Modern-and-iOS12-Legacy-IPAs
+          name: HeyRoomie-0.8.1-Build800-Modern-and-iOS12-Legacy-IPAs
           path: |
             build/HeyRoomie-TrollStore.ipa
             build/HeyRoomie-Legacy-iOS12-Unsigned.ipa
@@ -61,11 +61,11 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.0
-          name: Hey Roomie v0.8.0 — Development builds
+          tag_name: v0.8.1
+          name: Hey Roomie v0.8.1 — Development builds
           prerelease: true
           body: |
-            Development builds for two device generations. The modern app restores the previous classic layout and retains the selectable top-buttons / Roomie-bottom layout. It adds avatar facial expressions, separate Camera and Photos selection, direct website opening, local chat deletion, clearer Gemini response errors and an updater fix for selecting the modern IPA.
+            Development builds for two device generations. The modern app restores the previous classic layout and retains the selectable top-buttons / Roomie-bottom layout. It adds avatar facial expressions, separate Camera and Photos selection, direct website opening, local chat deletion, and an updater fix for selecting the modern IPA. Gemini chat now uses Google's recommended Interactions API with local history replay, photo support, non-streaming JSON responses, server-side storage disabled, and redirect diagnostics.
 
             - HeyRoomie-TrollStore.ipa: modern SwiftUI app, iOS 15 or later.
             - HeyRoomie-Legacy-iOS12-Unsigned.ipa: separate UIKit app target, minimum iOS 12.0, intended for older iPhones and iPod touch 6th generation. This is an unsigned IPA for normal signing/sideloading (for example, AltServer); TrollStore does not support iOS 12.

@@ -718,49 +718,87 @@ private final class LegacyRoomieViewController: UIViewController, UITextFieldDel
             addRoomieReply(localReply(for: cleaned))
             return
         }
+
         status.text = "Sending confirmed message to Gemini…"
-        var contentParts: [[String: Any]] = [["text": cleaned]]
-        if let photo = photo, let data = photo.jpegData(compressionQuality: 0.65) {
-            contentParts.append(["inline_data": ["mime_type": "image/jpeg", "data": data.base64EncodedString()]])
-        }
         let historyMessages = photo == nil ? Array(messages.suffix(12)) : Array(messages.dropLast().suffix(11))
-        let history: [[String: Any]] = historyMessages.map { message in
-            ["role": message.fromRoomie ? "model" : "user", "parts": [["text": message.text]]]
+        var inputSteps: [[String: Any]] = historyMessages.map { message in
+            [
+                "type": message.fromRoomie ? "model_output" : "user_input",
+                "content": [["type": "text", "text": message.text]]
+            ]
         }
-        var requestContents = history
-        if photo != nil {
-            requestContents.append(["role": "user", "parts": contentParts])
+
+        if let photo = photo, let data = photo.jpegData(compressionQuality: 0.65) {
+            var content: [[String: Any]] = [["type": "text", "text": cleaned]]
+            content.append([
+                "type": "image",
+                "mime_type": "image/jpeg",
+                "data": data.base64EncodedString()
+            ])
+            inputSteps.append(["type": "user_input", "content": content])
         }
-        let systemText = "You are Roomie, an independent playful companion. Keep answers concise and friendly." + (juniorMode ? " JUNIOR MODE: use age-appropriate language, avoid sexual content, graphic violence, dangerous instructions, self-harm guidance and requests for personal information. Encourage a child to speak with a trusted adult about serious problems. " + (strictJunior ? "Use conservative child-safe guidance." : "") : "")
+
+        let systemText = "You are Roomie, an independent playful companion. Keep answers concise and friendly."
+            + (juniorMode ? " JUNIOR MODE: use age-appropriate language, avoid sexual content, graphic violence, dangerous instructions, self-harm guidance and requests for personal information. Encourage a child to speak with a trusted adult about serious problems. " + (strictJunior ? "Use conservative child-safe guidance." : "") : "")
         let body: [String: Any] = [
-            "system_instruction": ["parts": [["text": systemText]]],
-            "contents": requestContents,
-            "generation_config": ["max_output_tokens": 1024]
+            "model": "gemini-3.8-flash",
+            "input": inputSteps,
+            "system_instruction": systemText,
+            "generation_config": ["max_output_tokens": 1024],
+            "stream": false,
+            "store": false
         ]
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"),
+
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/interactions"),
               let encoded = try? JSONSerialization.data(withJSONObject: body, options: []) else {
-            addRoomieReply("I couldn't prepare the Gemini request.")
+            addRoomieReply("I couldn't prepare the Gemini Interactions request.")
             return
         }
+
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = encoded
-        request.timeoutInterval = 35
+        request.timeoutInterval = 45
+
         URLSession.shared.dataTask(with: request) { data, response, error in
             var answer = ""
             if let error = error {
                 answer = "I couldn't connect to Gemini: \(error.localizedDescription)"
-            } else if let data = data,
-                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let candidates = object["candidates"] as? [[String: Any]],
-                      let content = candidates.first?["content"] as? [String: Any],
-                      let parts = content["parts"] as? [[String: Any]] {
-                answer = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            } else if let data = data, let http = response as? HTTPURLResponse {
+                let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if !(200...299).contains(http.statusCode) {
+                    let message = (object?["error"] as? [String: Any])?["message"] as? String
+                        ?? String(data: data, encoding: .utf8).map { String($0.prefix(500)) }
+                        ?? "No response body was supplied."
+                    let location = http.value(forHTTPHeaderField: "Location")
+                    answer = "Gemini Interactions API error (HTTP \(http.statusCode)): \(message)"
+                    if (300...399).contains(http.statusCode) {
+                        answer += " Redirect target: \(location ?? "No Location header supplied")."
+                    }
+                } else if let steps = object?["steps"] as? [[String: Any]] {
+                    let outputSteps = steps.filter { $0["type"] as? String == "model_output" }
+                    answer = outputSteps.compactMap { step -> String? in
+                        guard let content = step["content"] as? [[String: Any]] else { return nil }
+                        let text = content.compactMap { item -> String? in
+                            guard item["type"] as? String == "text" else { return nil }
+                            return item["text"] as? String
+                        }.joined(separator: "\n")
+                        return text.isEmpty ? nil : text
+                    }.joined(separator: "\n")
+                    if answer.isEmpty {
+                        let state = object?["status"] as? String ?? "unknown"
+                        answer = "Gemini returned no readable model output (interaction status: \(state))."
+                    }
+                } else {
+                    answer = "Gemini returned an unexpected response: " + (String(data: data, encoding: .utf8).map { String($0.prefix(500)) } ?? "No readable response.")
+                }
             } else {
-                answer = "Gemini did not return a readable reply. Check your API key and model access."
+                answer = "Gemini returned an invalid HTTP response."
             }
+
             DispatchQueue.main.async {
                 self.addRoomieReply(answer)
                 self.status.text = "Ready to explore"
