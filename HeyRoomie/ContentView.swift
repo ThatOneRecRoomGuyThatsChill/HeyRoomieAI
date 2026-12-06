@@ -67,10 +67,8 @@ struct GeminiRequest: Codable {
         case generationConfig = "generation_config"
     }
     struct GenerationConfig: Codable {
-        let temperature: Double
         let maxOutputTokens: Int
         enum CodingKeys: String, CodingKey {
-            case temperature
             case maxOutputTokens = "max_output_tokens"
         }
     }
@@ -130,8 +128,8 @@ enum KeychainStore {
 // MARK: - Gemini REST client
 
 final class GeminiClient {
-    // gemini-2.5-flash is a broadly supported model; the model can be changed in Settings.
-    var model = "gemini-2.5-flash"
+    // gemini-3.8-flash is a broadly supported model; the model can be changed in Settings.
+    var model = "gemini-3.8-flash"
     func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil) async throws -> String {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NSError(domain: "Roomie", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your Gemini API key in Settings first."])
@@ -151,7 +149,7 @@ final class GeminiClient {
         let body = GeminiRequest(
             systemInstruction: GeminiSystemInstruction(parts: [GeminiPart(text: roomieSystemPrompt, inlineData: nil)]),
             contents: contents,
-            generationConfig: .init(temperature: 0.8, maxOutputTokens: 500)
+            generationConfig: .init(maxOutputTokens: 2048)
         )
 
         let encoded = try JSONEncoder().encode(body)
@@ -313,8 +311,16 @@ final class RoomieAssistant: ObservableObject {
     @Published var busy = false
     @Published var status = "Ready to explore"
     @Published var apiKey = KeychainStore.load() ?? ""
-    @Published var model = "gemini-2.5-flash"
+    @Published var model = "gemini-3.8-flash"
     @Published var lastError = ""
+
+    func startNewChat() {
+        if listening { stopListening() }
+        messages = [ChatMessage(text: "A fresh chat! What would you like to talk about?", fromRoomie: true)]
+        lastError = ""
+        status = "New chat ready"
+    }
+
     private let gemini = GeminiClient()
     private let synthesizer = AVSpeechSynthesizer()
     private let audioEngine = AVAudioEngine()
@@ -514,6 +520,10 @@ struct ContentView: View {
     private let currentReleaseTrackVersion = "0.3"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
+    @State private var showAvatarEditor = false
+    @AppStorage("heyroomie.avatar.name") private var avatarName = "My Avatar"
+    @AppStorage("heyroomie.avatar.emoji") private var avatarEmoji = "😎"
+    @AppStorage("heyroomie.avatar.colour") private var avatarColour = 0
 
     private let navy = Color(red: 0.08, green: 0.12, blue: 0.25)
     private let blue = Color(red: 0.12, green: 0.67, blue: 0.94)
@@ -544,7 +554,55 @@ struct ContentView: View {
         .sheet(isPresented: $showMessageComposer) {
             MessageComposer(body: "Hey! Sent with help from Hey Roomie.")
         }
+        .sheet(isPresented: $showAvatarEditor) {
+            NavigationView {
+                Form {
+                    Section(header: Text("AVATAR NAME")) {
+                        TextField("Name your avatar", text: $avatarName)
+                    }
+                    Section(header: Text("FACE")) {
+                        Picker("Choose a face", selection: $avatarEmoji) {
+                            ForEach(["😎", "😊", "🤩", "🥸", "👾", "🐱", "🐸", "🦊", "🐼", "🤖"], id: \\.self) {
+                                Text($0).tag($0)
+                            }
+                        }
+                    }
+                    Section(header: Text("COLOUR")) {
+                        Picker("Avatar colour", selection: $avatarColour) {
+                            Text("Roomie Blue").tag(0)
+                            Text("Purple").tag(1)
+                            Text("Pink").tag(2)
+                            Text("Green").tag(3)
+                            Text("Orange").tag(4)
+                        }
+                    }
+                    Section {
+                        HStack {
+                            Spacer()
+                            Text(avatarEmoji)
+                                .font(.system(size: 76))
+                                .frame(width: 130, height: 130)
+                                .background(avatarTint.opacity(0.25))
+                                .clipShape(RoundedRectangle(cornerRadius: 28))
+                            Spacer()
+                        }
+                    }
+                }
+                .navigationBarTitle("MAKE YOUR AVATAR", displayMode: .inline)
+                .navigationBarItems(trailing: Button("Done") { showAvatarEditor = false })
+            }
+        }
         .onAppear { apiKeyDraft = roomie.apiKey; Task { await checkForUpdates() } }
+    }
+
+    private var avatarTint: Color {
+        switch avatarColour {
+        case 1: return .purple
+        case 2: return .pink
+        case 3: return .green
+        case 4: return orange
+        default: return blue
+        }
     }
 
     private var header: some View {
@@ -578,6 +636,13 @@ struct ContentView: View {
                     Text(roomie.apiKey.isEmpty ? "OFFLINE BUDDY MODE" : "GEMINI KEY SAVED").font(.system(size: 9, weight: .heavy)).foregroundColor(roomie.apiKey.isEmpty ? orange : Color.green)
                 }
                 Spacer()
+                Button {
+                    draft = ""
+                    roomie.startNewChat()
+                } label: {
+                    Image(systemName: "plus.bubble.fill").font(.system(size: 17, weight: .bold)).frame(width: 42, height: 42).background(Color.purple).clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+                .accessibilityLabel("Start a new chat")
                 Button { showCamera = true } label: {
                     Image(systemName: "camera.fill").font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44).background(orange).clipShape(RoundedRectangle(cornerRadius: 14))
                 }
@@ -641,6 +706,15 @@ struct ContentView: View {
                         HStack { Image(systemName: "arrow.clockwise"); Text("CHECK FOR UPDATES") }
                             .font(.system(size: 12, weight: .black)).frame(maxWidth: .infinity).padding(13).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 14))
                     }.disabled(checkingUpdates)
+                    Button {
+                        if let url = URL(string: "https://github.com/\\(repo)/releases") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("OPEN ALL GITHUB RELEASES", systemImage: "safari")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(blue)
+                    }
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
                 if releases.isEmpty {
@@ -684,6 +758,52 @@ struct ContentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 sectionTitle("BACKPACK & SETTINGS", subtitle: "MAKE ROOMIE YOUR OWN")
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("YOUR AVATAR").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    HStack(spacing: 12) {
+                        Text(avatarEmoji)
+                            .font(.system(size: 42))
+                            .frame(width: 66, height: 66)
+                            .background(avatarTint.opacity(0.25))
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(avatarName.isEmpty ? "My Avatar" : avatarName).font(.system(size: 15, weight: .bold))
+                            Text("Custom profile avatar").font(.caption2).foregroundColor(.white.opacity(0.65))
+                        }
+                        Spacer()
+                    }
+                    Button { showAvatarEditor = true } label: {
+                        Label("MAKE / EDIT AVATAR", systemImage: "person.crop.square.badge.plus")
+                            .font(.system(size: 11, weight: .black))
+                            .frame(maxWidth: .infinity).padding(12)
+                            .background(blue).foregroundColor(navy)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("TIME & PLANNING").font(.system(size: 11, weight: .black)).foregroundColor(blue)
+                    TimelineView(.periodic(from: Date(), by: 1)) { context in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(context.date, style: .time).font(.system(size: 30, weight: .black, design: .rounded))
+                                Text(context.date, style: .date).font(.caption).foregroundColor(.white.opacity(0.65))
+                            }
+                            Spacer()
+                            Image(systemName: "clock.fill").font(.system(size: 28)).foregroundColor(orange)
+                        }
+                    }
+                    toolRow("Apple Calendar", detail: "Open your iPhone calendar", icon: "calendar") {
+                        if let url = URL(string: "calshow:") { UIApplication.shared.open(url) }
+                    }
+                    toolRow("TimeTree", detail: "Open the TimeTree website", icon: "person.3.fill") {
+                        if let url = URL(string: "https://timetreeapp.com/") { UIApplication.shared.open(url) }
+                    }
+                    Text("The clock shows your iPhone's local time. Calendar and TimeTree open separately; their private data is not read by Roomie.")
+                        .font(.caption2).foregroundColor(.white.opacity(0.58))
+                }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
+
                 VStack(alignment: .leading, spacing: 10) {
                     Text("GEMINI API").font(.system(size: 11, weight: .black)).foregroundColor(blue)
                     Text("Add a Google AI Studio key. It is saved in iOS Keychain on this device.")
@@ -695,7 +815,7 @@ struct ContentView: View {
                         Button("TEST GEMINI") { roomie.apiKey = apiKeyDraft; roomie.saveAPIKey(); roomie.send("Reply with: Roomie online and ready!") }
                             .font(.system(size: 11, weight: .black)).padding(12).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    Text("Model: gemini-2.5-flash (editable in a future settings update). Free-tier availability and rate limits are controlled by Google.")
+                    Text("Active model: gemini-3.8-flash. Availability and rate limits depend on your Google AI Studio project.")
                         .font(.caption2).foregroundColor(.white.opacity(0.55))
                 }.padding(15).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
 
