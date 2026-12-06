@@ -42,9 +42,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Publish IPA to GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          name: Hey Roomie ${{ github.ref_name }}
+          tag_name: v0.3
+          name: Hey Roomie v0.3
+          body: |
+            Hey Roomie 0.3 release track.
+
+            The app's displayed version remains 0.2. Install this IPA with TrollStore.
           generate_release_notes: true
           files: build/HeyRoomie-TrollStore.ipa

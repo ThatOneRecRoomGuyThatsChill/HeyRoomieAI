@@ -562,7 +562,7 @@ struct ContentView: View {
                     }
                     Section(header: Text("FACE")) {
                         Picker("Choose a face", selection: $avatarEmoji) {
-                            ForEach(["😎", "😊", "🤩", "🥸", "👾", "🐱", "🐸", "🦊", "🐼", "🤖"], id: \\.self) {
+                            ForEach(["😎", "😊", "🤩", "🥸", "👾", "🐱", "🐸", "🦊", "🐼", "🤖"], id: \.self) {
                                 Text($0).tag($0)
                             }
                         }
