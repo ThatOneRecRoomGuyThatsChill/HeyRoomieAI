@@ -14,48 +14,64 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+      - name: Build modern iOS 15+ app
         run: |
           set -o pipefail
-          xcodebuild -project HeyRoomie.xcodeproj -scheme HeyRoomie -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
-      - name: Fix and verify app metadata
+          xcodebuild -project HeyRoomie.xcodeproj -scheme HeyRoomie -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ModernDerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Build UIKit legacy app for iOS 12+
+        run: |
+          set -o pipefail
+          xcodebuild -project Legacy/HeyRoomieLegacy.xcodeproj -scheme HeyRoomieLegacy -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/LegacyDerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Verify both app builds
         run: |
           set -e
-          APP="build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app"
-          test -d "$APP"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable HeyRoomie" "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string HeyRoomie" "$APP/Info.plist"
-          test -f "$APP/HeyRoomie"
-          file "$APP/HeyRoomie" | grep -q arm64
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -q "0.7.0"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" | grep -q "600"
-      - name: Package and verify IPA
+          MODERN="build/ModernDerivedData/Build/Products/Release-iphoneos/HeyRoomie.app"
+          LEGACY="build/LegacyDerivedData/Build/Products/Release-iphoneos/HeyRoomieLegacy.app"
+          test -d "$MODERN"
+          test -d "$LEGACY"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$MODERN/Info.plist" | grep -q "0.7.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$MODERN/Info.plist" | grep -q "700"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$LEGACY/Info.plist" | grep -q "12.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$LEGACY/Info.plist" | grep -q "0.7.0"
+          file "$MODERN/HeyRoomie" | grep -q arm64
+          file "$LEGACY/HeyRoomieLegacy" | grep -q arm64
+      - name: Package and verify both TrollStore IPAs
         run: |
           set -e
-          mkdir -p build/Payload
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/HeyRoomie.app build/Payload/
-          cd build
-          zip -qry HeyRoomie-TrollStore.ipa Payload
-          unzip -q HeyRoomie-TrollStore.ipa -d verify
-          test -f verify/Payload/HeyRoomie.app/HeyRoomie
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" verify/Payload/HeyRoomie.app/Info.plist | grep -q "0.7.0"
+          mkdir -p build/modern/Payload build/legacy/Payload
+          cp -R build/ModernDerivedData/Build/Products/Release-iphoneos/HeyRoomie.app build/modern/Payload/
+          cp -R build/LegacyDerivedData/Build/Products/Release-iphoneos/HeyRoomieLegacy.app build/legacy/Payload/
+          (cd build/modern && zip -qry ../HeyRoomie-TrollStore.ipa Payload)
+          (cd build/legacy && zip -qry ../HeyRoomie-Legacy-iOS12-TrollStore.ipa Payload)
+          mkdir -p build/verify-modern build/verify-legacy
+          unzip -q build/HeyRoomie-TrollStore.ipa -d build/verify-modern
+          unzip -q build/HeyRoomie-Legacy-iOS12-TrollStore.ipa -d build/verify-legacy
+          test -f build/verify-modern/Payload/HeyRoomie.app/HeyRoomie
+          test -f build/verify-legacy/Payload/HeyRoomieLegacy.app/HeyRoomieLegacy
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/verify-legacy/Payload/HeyRoomieLegacy.app/Info.plist | grep -q "12.0"
       - uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-0.7.0-Build700-TrollStore-IPA
-          path: build/HeyRoomie-TrollStore.ipa
+          name: HeyRoomie-0.7.0-Build700-Modern-and-iOS12-Legacy-IPAs
+          path: |
+            build/HeyRoomie-TrollStore.ipa
+            build/HeyRoomie-Legacy-iOS12-TrollStore.ipa
           if-no-files-found: error
           retention-days: 14
-      - name: Publish development IPA to GitHub Releases
+      - name: Publish development IPAs to GitHub Releases
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.7.0
-          name: Hey Roomie v0.7.0 — Development build
+          name: Hey Roomie v0.7.0 — Development builds
           prerelease: true
           body: |
-            Interim development release.
+            Development builds for two device generations.
 
-            Adds the configurable game-style avatar creator and parent-PIN-protected Junior Mode controls, including parent-managed web, photo and voice permissions.
+            - HeyRoomie-TrollStore.ipa: modern SwiftUI app, iOS 15 or later.
+            - HeyRoomie-Legacy-iOS12-TrollStore.ipa: separate UIKit app target, minimum iOS 12.0, intended for older iPhones and iPod touch 6th generation.
 
-            This is not Hey Roomie 1.0.0. The current build targets iOS 15.0 or later. iOS 12–14 and iPod touch 6th generation support are not included. Parent PIN controls are app-level only and do not replace Apple's Screen Time controls or guarantee safe AI output.
+            The legacy app is a simpler feature set, not a one-for-one port of the modern app. Junior Mode controls are app-level only, not Apple's Screen Time, and cannot guarantee safe AI output. Physical-device testing is still required. This is not Hey Roomie 1.0.0.
           generate_release_notes: true
-          files: build/HeyRoomie-TrollStore.ipa
+          files: |
+            build/HeyRoomie-TrollStore.ipa
+            build/HeyRoomie-Legacy-iOS12-TrollStore.ipa

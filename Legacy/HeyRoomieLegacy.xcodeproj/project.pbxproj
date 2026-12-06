@@ -1,0 +1,27 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  F10000000000000000000001 /* HeyRoomieLegacy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HeyRoomieLegacy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  F10000000000000000000002 /* LegacyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyApp.swift; sourceTree = "<group>"; };
+  F10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+  F10000000000000000000004 /* LegacyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002; };
+  F10000000000000000000005 /* Legacy Sources */ = {isa = PBXGroup; children = (F10000000000000000000002, F10000000000000000000003,); path = Sources; sourceTree = "<group>"; };
+  F10000000000000000000006 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F10000000000000000000004,); runOnlyForDeploymentPostprocessing = 0; };
+  F10000000000000000000007 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  F10000000000000000000008 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  F10000000000000000000009 /* HeyRoomieLegacy */ = {isa = PBXNativeTarget; buildConfigurationList = F10000000000000000000010; buildPhases = (F10000000000000000000006, F10000000000000000000007, F10000000000000000000008,); buildRules = (); dependencies = (); name = HeyRoomieLegacy; productName = HeyRoomieLegacy; productReference = F10000000000000000000001; productType = "com.apple.product-type.application"; };
+  F1000000000000000000000A /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 1500;}; buildConfigurationList = F10000000000000000000011; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = F1000000000000000000000B; productRefGroup = F1000000000000000000000C; projectDirPath = ""; projectRoot = ""; targets = (F10000000000000000000009,); };
+  F1000000000000000000000B /* Main group */ = {isa = PBXGroup; children = (F10000000000000000000005, F1000000000000000000000C,); sourceTree = "<group>"; };
+  F1000000000000000000000C /* Products */ = {isa = PBXGroup; children = (F10000000000000000000001,); name = Products; sourceTree = "<group>"; };
+  F1000000000000000000000D /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 12.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;}; name = Debug; };
+  F1000000000000000000000E /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 12.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;}; name = Release; };
+  F1000000000000000000000F /* Target Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Sources/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 12.0; MARKETING_VERSION = 0.7.0; CURRENT_PROJECT_VERSION = 700; PRODUCT_BUNDLE_IDENTIFIER = com.roomie.recroomassistant.legacy; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Debug; };
+  F10000000000000000000010 /* Target configuration list */ = {isa = XCConfigurationList; buildConfigurations = (F1000000000000000000000F, F10000000000000000000012,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  F10000000000000000000011 /* Project configuration list */ = {isa = XCConfigurationList; buildConfigurations = (F1000000000000000000000D, F1000000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  F10000000000000000000012 /* Target Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Sources/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 12.0; MARKETING_VERSION = 0.7.0; CURRENT_PROJECT_VERSION = 700; PRODUCT_BUNDLE_IDENTIFIER = com.roomie.recroomassistant.legacy; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;}; name = Release; };
+ };
+ rootObject = F1000000000000000000000A;
+}
