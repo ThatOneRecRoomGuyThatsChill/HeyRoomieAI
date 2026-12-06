@@ -517,10 +517,11 @@ struct ContentView: View {
     @State private var updateError = ""
     @State private var updatePromptRelease: RoomieRelease?
     @State private var didPromptForUpdateThisSession = false
+    @AppStorage("heyroomie.dismissedReleaseTag") private var dismissedReleaseTag = ""
     @Environment(\.scenePhase) private var scenePhase
     private let currentVersion = "0.2"
     // Release track used by the updater; the app's displayed version remains 0.2.
-    private let currentReleaseTrackVersion = "0.4"
+    private let currentReleaseTrackVersion = "0.5"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
@@ -617,7 +618,9 @@ struct ContentView: View {
                         UIApplication.shared.open(page)
                     }
                 },
-                secondaryButton: .cancel(Text("Later"))
+                secondaryButton: .cancel(Text("Later")) {
+                    dismissedReleaseTag = release.tag
+                }
             )
         }
     }
@@ -716,7 +719,7 @@ struct ContentView: View {
                     RoomieAvatar(size: 58)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("INSTALLED VERSION 0.2").font(.system(size: 13, weight: .black)).foregroundColor(.white)
-                        Text("You're running the current project baseline.").font(.caption2).foregroundColor(.white.opacity(0.65))
+                        Text("Installed release track \(currentReleaseTrackVersion) · Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown")").font(.caption2).foregroundColor(.white.opacity(0.65))
                     }
                     Spacer()
                 }.padding(14).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 18))
@@ -953,10 +956,12 @@ struct ContentView: View {
                 updateStatus = "No published releases yet. Your installed version is 0.2."
             }
 
-            // Prompt once per app session for the newest release that includes an IPA.
+            // Prompt once per release until the user chooses Later or installs a newer build.
             if !didPromptForUpdateThisSession,
                let available = releases.first(where: {
-                   isNewer($0.tag, than: currentReleaseTrackVersion) && $0.ipaURL != nil
+                   isNewer($0.tag, than: currentReleaseTrackVersion) &&
+                   $0.ipaURL != nil &&
+                   $0.tag != dismissedReleaseTag
                }) {
                 didPromptForUpdateThisSession = true
                 updatePromptRelease = available
