@@ -521,7 +521,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     private let currentVersion = "0.2"
     // Release track used by the updater; the app's displayed version remains 0.2.
-    private let currentReleaseTrackVersion = "0.5"
+    private let currentReleaseTrackVersion = "0.5.1"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false

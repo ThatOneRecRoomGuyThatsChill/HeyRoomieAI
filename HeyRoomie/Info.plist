@@ -7,7 +7,7 @@
     <key>CFBundleName</key><string>HeyRoomie</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleVersion</key><string>501</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>NSMicrophoneUsageDescription</key><string>Hey Roomie uses the microphone to listen for your wake phrase and voice commands while the app is open.</string>
