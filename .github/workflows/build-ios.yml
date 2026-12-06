@@ -26,7 +26,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable HeyRoomie" "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string HeyRoomie" "$APP/Info.plist"
           test -f "$APP/HeyRoomie"
           file "$APP/HeyRoomie" | grep -q arm64
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -q "0.6.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -q "0.7.0"
           /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" | grep -q "600"
       - name: Package and verify IPA
         run: |
@@ -37,10 +37,10 @@ jobs:
           zip -qry HeyRoomie-TrollStore.ipa Payload
           unzip -q HeyRoomie-TrollStore.ipa -d verify
           test -f verify/Payload/HeyRoomie.app/HeyRoomie
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" verify/Payload/HeyRoomie.app/Info.plist | grep -q "0.6.0"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" verify/Payload/HeyRoomie.app/Info.plist | grep -q "0.7.0"
       - uses: actions/upload-artifact@v4
         with:
-          name: HeyRoomie-0.6.0-Build600-TrollStore-IPA
+          name: HeyRoomie-0.7.0-Build700-TrollStore-IPA
           path: build/HeyRoomie-TrollStore.ipa
           if-no-files-found: error
           retention-days: 14
@@ -48,14 +48,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.0
-          name: Hey Roomie v0.6.0 — Development build
+          tag_name: v0.7.0
+          name: Hey Roomie v0.7.0 — Development build
           prerelease: true
           body: |
             Interim development release.
 
-            Adds the alternate top-controls / bottom-Roomie layout, confirmation before sending text and selected photos to Gemini, local conversation history, Junior Mode prompt guidance, and browser-based web search.
+            Adds the configurable game-style avatar creator and parent-PIN-protected Junior Mode controls, including parent-managed web, photo and voice permissions.
 
-            This is not Hey Roomie 1.0.0. The current build targets iOS 15.0 or later. iOS 12–14, iPod touch 6th generation, an advanced avatar creator, and full parental-control features are not yet supported.
+            This is not Hey Roomie 1.0.0. The current build targets iOS 15.0 or later. iOS 12–14 and iPod touch 6th generation support are not included. Parent PIN controls are app-level only and do not replace Apple's Screen Time controls or guarantee safe AI output.
           generate_release_notes: true
           files: build/HeyRoomie-TrollStore.ipa

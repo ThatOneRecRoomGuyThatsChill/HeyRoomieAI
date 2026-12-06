@@ -630,8 +630,8 @@ struct ContentView: View {
     @State private var didPromptForUpdateThisSession = false
     @AppStorage("heyroomie.dismissedReleaseTag") private var dismissedReleaseTag = ""
     @Environment(\.scenePhase) private var scenePhase
-    private let currentVersion = "0.6.0"
-    private let currentReleaseTrackVersion = "0.6.0"
+    private let currentVersion = "0.7.0"
+    private let currentReleaseTrackVersion = "0.7.0"
     @State private var apiKeyDraft = ""
     @State private var showKey = false
     @State private var showAvatarEditor = false
@@ -1221,7 +1221,7 @@ struct ContentView: View {
         do {
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("HeyRoomie-iOS/0.6.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("HeyRoomie-iOS/0.7.0", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 20
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
