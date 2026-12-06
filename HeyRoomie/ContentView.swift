@@ -128,7 +128,7 @@ enum KeychainStore {
 // MARK: - Gemini REST client
 
 final class GeminiClient {
-    // gemini-3.8-flash is a broadly supported model; the model can be changed in Settings.
+    // Use Gemini 3.8 Flash for online responses.
     var model = "gemini-3.8-flash"
     func send(history: [ChatMessage], apiKey: String, image: UIImage? = nil) async throws -> String {
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -707,7 +707,7 @@ struct ContentView: View {
                             .font(.system(size: 12, weight: .black)).frame(maxWidth: .infinity).padding(13).background(orange).foregroundColor(navy).clipShape(RoundedRectangle(cornerRadius: 14))
                     }.disabled(checkingUpdates)
                     Button {
-                        if let url = URL(string: "https://github.com/\\(repo)/releases") {
+                        if let url = URL(string: "https://github.com/\(repo)/releases") {
                             UIApplication.shared.open(url)
                         }
                     } label: {
