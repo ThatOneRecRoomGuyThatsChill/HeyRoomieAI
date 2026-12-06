@@ -27,13 +27,13 @@ A separate UIKit-only build is included for older devices:
 - Speech recognition puts the transcript into the composer for review; it is not automatically sent.
 - Selected photos are sent only after explicit confirmation.
 
-The legacy app is a simpler companion implementation and does not have feature parity with the modern app. Physical-device validation is still required, particularly on iPod touch 6th generation.
+The legacy app is a simpler companion implementation and does not have feature parity with the modern app. Its IPA is unsigned and must be signed/sideloaded with a tool such as AltServer. TrollStore does not support iOS 12. AltServer's direct IPA sideloading supports iOS 9.3 or later, but free-account sideloads need to be reinstalled every 7 days. Physical-device validation is still required, particularly on iPod touch 6th generation.
 
 ## Build and install
 
 - Modern project: `HeyRoomie.xcodeproj`, scheme `HeyRoomie`, deployment target iOS 15.0.
 - Legacy project: `Legacy/HeyRoomieLegacy.xcodeproj`, scheme `HeyRoomieLegacy`, deployment target iOS 12.0.
-- The GitHub Actions workflow builds both as unsigned arm64 apps and packages separate TrollStore-compatible IPA files.
+- The GitHub Actions workflow builds both as unsigned arm64 apps. The modern IPA can be installed with TrollStore on supported firmware; the iOS 12 legacy IPA needs ordinary signing/sideloading (for example, AltServer).
 - The app has not been physically tested on every supported device or iOS version. A successful simulator/device-targeted build is not proof of runtime behaviour.
 
 ## Junior Mode limitations
